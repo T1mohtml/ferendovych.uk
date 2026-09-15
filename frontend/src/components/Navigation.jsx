@@ -8,6 +8,7 @@ export default function Navigation({ topOffset = 0, darkMode = false }) {
 
   const navItems = [
     { path: "/", label: "Home", icon: "🏠" },
+    { path: "/translator", label: "Translator", icon: "🗣️" },
     { path: "/climbing", label: "Climbing", icon: "🧗‍♂️" },
     { path: "/coding", label: "Coding", icon: "💻" },
     { path: "/blog", label: "Blog", icon: "✍️" },

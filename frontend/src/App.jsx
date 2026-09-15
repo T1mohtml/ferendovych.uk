@@ -9,6 +9,7 @@ import Coding from "./pages/coding.jsx";
 import Blog from "./pages/Blog.jsx";
 import BlogPost from "./pages/BlogPost.jsx";
 import Photography from "./pages/Photography.jsx";
+import Translator from "./pages/Translator.jsx";
 
 function AppShell({ darkMode, toggleMode }) {
   const location = useLocation();
@@ -103,6 +104,7 @@ function AppShell({ darkMode, toggleMode }) {
         <Route path="/blog" element={<Blog />} />
         <Route path="/blog/:slug" element={<BlogPost />} />
         <Route path="/photography" element={<Photography />} />
+        <Route path="/translator" element={<Translator />} />
       </Routes>
     </>
   );
