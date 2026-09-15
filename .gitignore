@@ -13,7 +13,8 @@ submit/dump.sql
 .DS_Store
 .dev.vars
 .Generated dictionary DB and compact dicts
-/data/
+# data/ and generated dicts are ignored where appropriate
+data/
 frontend/src/utils/dicts/
 *.sqlite
 *.db

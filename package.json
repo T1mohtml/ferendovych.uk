@@ -3,10 +3,6 @@
     "@marsidev/react-turnstile": "^1.4.1"
   },
   "scripts": {
-    "dev": "npm --prefix frontend run dev",
-    "build-db": "node scripts/build-sqlite.js"
-  },
-  "devDependencies": {
-    "better-sqlite3": "^13.0.3"
+    "dev": "npm --prefix frontend run dev"
   }
 }
