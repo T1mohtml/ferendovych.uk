@@ -12,3 +12,9 @@ submit/index.php~
 submit/dump.sql
 .DS_Store
 .dev.vars
+.Generated dictionary DB and compact dicts
+/data/
+frontend/src/utils/dicts/
+*.sqlite
+*.db
+*.sqlite3
