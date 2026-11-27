@@ -344,7 +344,7 @@ export default function TerritoryOnline({ onBack }) {
           Claim space, close loops through rival land, and cut exposed trails. Teammates&apos; territory stays protected.
         </p>
         <div className="arcade-territory-options">
-          <label htmlFor="territory-online-room-name">Room name</label>
+          <label htmlFor="territory-online-room-name">Room name (required)</label>
           <input
             id="territory-online-room-name"
             value={roomName}
@@ -352,6 +352,7 @@ export default function TerritoryOnline({ onBack }) {
             minLength={2}
             maxLength={32}
             placeholder="Late night lobby"
+            required
           />
           <label htmlFor="territory-online-visibility">Visibility</label>
           <select

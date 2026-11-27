@@ -580,7 +580,7 @@ export default function VoxelShooter() {
           An original voxel arena: build a team or go solo, then invite up to nine friends.
         </p>
         <div className="arcade-territory-options">
-          <label htmlFor="voxel-room-name">Room name</label>
+          <label htmlFor="voxel-room-name">Room name (required)</label>
           <input
             id="voxel-room-name"
             value={roomName}
@@ -588,6 +588,7 @@ export default function VoxelShooter() {
             minLength={2}
             maxLength={32}
             placeholder="Blockout arena"
+            required
           />
           <label htmlFor="voxel-room-visibility">Visibility</label>
           <select

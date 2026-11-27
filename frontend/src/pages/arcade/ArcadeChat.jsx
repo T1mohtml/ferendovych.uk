@@ -189,7 +189,7 @@ export default function ArcadeChat() {
       {!room ? (
         <>
           <div className="arcade-chat-create">
-            <label htmlFor="arcade-chat-room-name">Room name</label>
+            <label htmlFor="arcade-chat-room-name">Room name (required)</label>
             <input
               id="arcade-chat-room-name"
               value={name}
@@ -197,6 +197,7 @@ export default function ArcadeChat() {
               minLength={2}
               maxLength={32}
               placeholder="The late lobby"
+              required
             />
             <label htmlFor="arcade-chat-visibility">Visibility</label>
             <select

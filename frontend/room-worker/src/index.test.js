@@ -26,12 +26,20 @@ function post(path, body) {
 }
 
 describe('ArcadeGameRoom', () => {
-  it('validates Coin Flip target points when creating a room', async () => {
+  it('requires a room name and validates Coin Flip target points', async () => {
     const room = new ArcadeGameRoom(createContext());
-    const invalid = await room.fetch(post('/create', { game: 'coinflip', targetScore: 0 }));
+    const missingName = await room.fetch(post('/create', { game: 'coinflip', targetScore: 12 }));
+    expect(missingName.status).toBe(400);
+    expect(await missingName.json()).toMatchObject({ error: expect.stringContaining('Room names') });
+
+    const invalid = await room.fetch(post('/create', {
+      game: 'coinflip',
+      roomName: 'Test room',
+      targetScore: 0,
+    }));
     expect(invalid.status).toBe(400);
 
-    const valid = await room.fetch(post('/create', { game: 'coinflip', targetScore: 12 }));
+    const valid = await room.fetch(post('/create', { game: 'coinflip', targetScore: 12, roomName: 'Test room' }));
     expect(valid.status).toBe(201);
     expect(await valid.json()).toMatchObject({ game: 'coinflip', targetScore: 12 });
     expect(await room.ctx.storage.get('room')).toMatchObject({
@@ -48,6 +56,7 @@ describe('ArcadeGameRoom', () => {
     const createdResponse = await room.fetch(post('/create', {
       game: 'coinflip',
       targetScore: 1,
+      roomName: 'Test room',
       username: 'Alice',
     }));
     const host = await createdResponse.json();
@@ -110,7 +119,7 @@ describe('ArcadeGameRoom', () => {
 
   it('limits Coin Flip rooms to two players', async () => {
     const room = new ArcadeGameRoom(createContext());
-    await room.fetch(post('/create', { game: 'coinflip', targetScore: 5 }));
+    await room.fetch(post('/create', { game: 'coinflip', targetScore: 5, roomName: 'Test room' }));
     await room.fetch(post('/join', { game: 'coinflip' }));
 
     const extraJoin = await room.fetch(post('/join', { game: 'coinflip' }));
@@ -209,7 +218,7 @@ describe('ArcadeGameRoom', () => {
   it('limits Territory Loop rooms to ten players and bots total', async () => {
     const ctx = createContext();
     const room = new ArcadeGameRoom(ctx);
-    const createResponse = await room.fetch(post('/create', { game: 'territory', botCount: 9 }));
+    const createResponse = await room.fetch(post('/create', { game: 'territory', botCount: 9, roomName: 'Test room' }));
     const created = await createResponse.json();
 
     expect(createResponse.status).toBe(201);
@@ -224,7 +233,7 @@ describe('ArcadeGameRoom', () => {
   it('shares a large Territory map and lets players cut exposed trails', async () => {
     const ctx = createContext();
     const room = new ArcadeGameRoom(ctx);
-    const created = await room.fetch(post('/create', { game: 'territory', botCount: 1 }));
+    const created = await room.fetch(post('/create', { game: 'territory', botCount: 1, roomName: 'Test room' }));
     const { token } = await created.json();
     const stored = await ctx.storage.get('room');
     const [attacker, victim] = stored.players;
@@ -263,6 +272,7 @@ describe('ArcadeGameRoom', () => {
     const room = new ArcadeGameRoom(ctx);
     const response = await room.fetch(post('/create', {
       game: 'territory',
+      roomName: 'Test room',
       botCount: 1,
       mapWidth: 450,
       mapHeight: 500,
@@ -281,7 +291,7 @@ describe('ArcadeGameRoom', () => {
   it('lets a completed loop take enclosed enemy territory', async () => {
     const ctx = createContext();
     const room = new ArcadeGameRoom(ctx);
-    const createdResponse = await room.fetch(post('/create', { game: 'territory', botCount: 1 }));
+    const createdResponse = await room.fetch(post('/create', { game: 'territory', botCount: 1, roomName: 'Test room' }));
     const { token } = await createdResponse.json();
     const stored = await ctx.storage.get('room');
     const [attacker, victim] = stored.players;
@@ -325,6 +335,7 @@ describe('ArcadeGameRoom', () => {
     const room = new ArcadeGameRoom(ctx);
     const createdResponse = await room.fetch(post('/create', {
       game: 'territory',
+      roomName: 'Test room',
       botCount: 1,
       mode: 'teams',
       teamCount: 2,
@@ -370,6 +381,7 @@ describe('ArcadeGameRoom', () => {
     const room = new ArcadeGameRoom(createContext());
     const response = await room.fetch(post('/create', {
       game: 'territory',
+      roomName: 'Test room',
       mapSize: '__proto__',
     }));
 
@@ -378,6 +390,7 @@ describe('ArcadeGameRoom', () => {
 
     const oversized = await room.fetch(post('/create', {
       game: 'territory',
+      roomName: 'Test room',
       mapWidth: 501,
       mapHeight: 500,
     }));
@@ -390,13 +403,13 @@ describe('ArcadeGameRoom', () => {
     expect(gameResponse.status).toBe(400);
 
     const invalidBots = new ArcadeGameRoom(createContext());
-    const botResponse = await invalidBots.fetch(post('/create', { game: 'territory', botCount: 10 }));
+    const botResponse = await invalidBots.fetch(post('/create', { game: 'territory', botCount: 10, roomName: 'Test room' }));
     expect(botResponse.status).toBe(400);
   });
 
   it('does not let a player join a room for another game', async () => {
     const room = new ArcadeGameRoom(createContext());
-    await room.fetch(post('/create', { game: 'snake' }));
+    await room.fetch(post('/create', { game: 'snake', roomName: 'Test room' }));
 
     const response = await room.fetch(post('/join', { game: 'tetris' }));
     expect(response.status).toBe(409);
@@ -408,6 +421,7 @@ describe('ArcadeGameRoom', () => {
     const room = new ArcadeGameRoom(ctx);
     const created = await room.fetch(post('/create', {
       game: 'snake',
+      roomName: 'Test room',
       mode: 'teams',
       teamCount: 2,
     }));
@@ -447,13 +461,14 @@ describe('ArcadeGameRoom', () => {
 
   it('requires a valid shooter match format and blocks shots through cover', async () => {
     const invalidRoom = new ArcadeGameRoom(createContext());
-    const invalidResponse = await invalidRoom.fetch(post('/create', { game: 'voxel-shooter' }));
+    const invalidResponse = await invalidRoom.fetch(post('/create', { game: 'voxel-shooter', roomName: 'Test room' }));
     expect(invalidResponse.status).toBe(400);
 
     const ctx = createContext();
     const room = new ArcadeGameRoom(ctx);
     const created = await room.fetch(post('/create', {
       game: 'voxel-shooter',
+      roomName: 'Test room',
       mode: 'teams',
       teamCount: 2,
     }));
@@ -490,6 +505,7 @@ describe('ArcadeGameRoom', () => {
       const room = new ArcadeGameRoom(ctx);
       const created = await room.fetch(post('/create', {
         game: 'voxel-shooter',
+        roomName: 'Test room',
         mode: 'teams',
         teamCount: 2,
       }));
@@ -534,6 +550,7 @@ describe('ArcadeGameRoom', () => {
     const room = new ArcadeGameRoom(ctx);
     const created = await room.fetch(post('/create', {
       game: 'voxel-shooter',
+      roomName: 'Test room',
       mode: 'ffa',
       teamCount: 0,
     }));
@@ -582,6 +599,7 @@ describe('ArcadeGameRoom', () => {
     const room = new ArcadeGameRoom(ctx);
     const created = await room.fetch(post('/create', {
       game: 'voxel-shooter',
+      roomName: 'Test room',
       mode: 'ffa',
       teamCount: 0,
     }));
@@ -607,7 +625,7 @@ describe('ArcadeGameRoom', () => {
   it('accepts score reports only for a valid room participant', async () => {
     const ctx = createContext();
     const room = new ArcadeGameRoom(ctx);
-    const createResponse = await room.fetch(post('/create', { game: 'snake' }));
+    const createResponse = await room.fetch(post('/create', { game: 'snake', roomName: 'Test room' }));
     const { token } = await createResponse.json();
     const socket = {
       deserializeAttachment: () => ({ token }),
@@ -637,7 +655,11 @@ describe('ArcadeGameRoom', () => {
   it('stores room chat separately from game messages for online games', async () => {
     const arcadeContext = createContext();
     const arcadeRoom = new ArcadeGameRoom(arcadeContext);
-    const created = await arcadeRoom.fetch(post('/create', { game: 'snake', username: 'Alice' }));
+    const created = await arcadeRoom.fetch(post('/create', {
+      game: 'snake',
+      roomName: 'Test room',
+      username: 'Alice',
+    }));
     const { token } = await created.json();
     let arcadeAttachment = { token };
     const arcadeSocket = {

@@ -752,9 +752,7 @@ export class ArcadeGameRoom {
       }
 
       const ownerName = typeof body.username === 'string' ? body.username.trim() : 'Player 1';
-      const roomName = typeof body.roomName === 'string' && body.roomName.trim()
-        ? body.roomName.trim()
-        : `${ownerName}'s ${body.game} room`;
+      const roomName = typeof body.roomName === 'string' ? body.roomName.trim() : '';
       if (roomName.length < 2 || roomName.length > 32) {
         return jsonResponse({ error: 'Room names must be between 2 and 32 characters.' }, 400);
       }

@@ -235,7 +235,7 @@ export default function TicTacToeOnline({ onExit }) {
       {!room ? (
         <>
           <label className="arcade-room-bots" htmlFor="tictactoe-room-name">
-            Room name
+            Room name (required)
             <input
               id="tictactoe-room-name"
               value={roomName}
@@ -243,6 +243,7 @@ export default function TicTacToeOnline({ onExit }) {
               minLength={2}
               maxLength={32}
               placeholder="Tic-tac-toe room"
+              required
             />
           </label>
           <label className="arcade-room-bots" htmlFor="tictactoe-room-visibility">

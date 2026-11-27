@@ -241,7 +241,7 @@ export default function OnlineScoreRoom({
                 {allowBots ? ' Rooms support up to 10 players and bots combined.' : ''}
               </p>
               <label className="arcade-room-bots" htmlFor={`${game}-room-name`}>
-                Room name
+                Room name (required)
                 <input
                   id={`${game}-room-name`}
                   value={roomName}

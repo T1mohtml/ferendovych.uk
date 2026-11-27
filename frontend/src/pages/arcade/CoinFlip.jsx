@@ -109,7 +109,7 @@ function CoinFlipBot() {
 
 function CoinFlipOnline() {
   const { user } = useArcadeProfile();
-  const [roomName, setRoomName] = useState('Coin flip match');
+  const [roomName, setRoomName] = useState('');
   const [visibility, setVisibility] = useState('public');
   const [targetScore, setTargetScore] = useState(DEFAULT_TARGET);
   const [roomCode, setRoomCode] = useState('');
@@ -263,8 +263,16 @@ function CoinFlipOnline() {
         <>
           <p className="arcade-game-description">Create a room and set the target score, or join a friend with their code.</p>
           <div className="arcade-coinflip-online-form">
-            <label htmlFor="coinflip-room-name">Room name</label>
-            <input id="coinflip-room-name" value={roomName} maxLength={32} onChange={(event) => setRoomName(event.target.value)} />
+            <label htmlFor="coinflip-room-name">Room name (required)</label>
+            <input
+              id="coinflip-room-name"
+              value={roomName}
+              minLength={2}
+              maxLength={32}
+              placeholder="Coin flip match"
+              onChange={(event) => setRoomName(event.target.value)}
+              required
+            />
             <label htmlFor="coinflip-visibility">Visibility</label>
             <select id="coinflip-visibility" value={visibility} onChange={(event) => setVisibility(event.target.value)}>
               <option value="public">Public — listed rooms</option>
