@@ -75,7 +75,8 @@ export async function onRequestPost({ request, env }) {
       const roomBody = JSON.stringify({
           game,
           botCount: body.botCount,
-          mapSize: body.mapSize,
+          mapWidth: body.mapWidth,
+          mapHeight: body.mapHeight,
           mode: body.mode,
           teamCount: body.teamCount,
           code,

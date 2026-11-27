@@ -508,15 +508,15 @@ export default function PulseRunner() {
                     <button type="button" className="arcade-button" onClick={() => setPhase('playing')}>Resume</button>
                   )}
                   {phase === 'dead' && (
-                    <button type="button" className="arcade-button" onClick={() => startLevel()}>Retry</button>
+                    <button type="button" className="arcade-button" onClick={() => startLevel()}>Play again</button>
                   )}
                   {phase === 'complete' && (
                     <button
                       type="button"
                       className="arcade-button"
-                      onClick={() => selectedLevel < LEVELS.length - 1 ? startLevel(selectedLevel + 1) : setPhase('select')}
+                      onClick={() => selectedLevel < LEVELS.length - 1 ? startLevel(selectedLevel + 1) : startLevel(0)}
                     >
-                      {selectedLevel < LEVELS.length - 1 ? 'Next level' : 'Choose a level'}
+                      {selectedLevel < LEVELS.length - 1 ? 'Next level' : 'Play again'}
                     </button>
                   )}
                   <button type="button" className="arcade-quiet-button" onClick={() => setPhase('select')}>Level select</button>

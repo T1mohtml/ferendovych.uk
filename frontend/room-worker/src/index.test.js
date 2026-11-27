@@ -68,6 +68,52 @@ describe('ArcadeGameRoom', () => {
     });
   });
 
+  it('starts an online Tic-tac-toe rematch after both players request one', async () => {
+    const ctx = createContext();
+    const room = new TicTacToeRoom(ctx);
+    const created = await room.fetch(post('/create', {
+      roomName: 'Rematch room',
+      visibility: 'public',
+      username: 'Alice',
+    }));
+    const playerX = await created.json();
+    const joined = await room.fetch(post('/join', { username: 'Bob' }));
+    const playerO = await joined.json();
+    const socketX = {
+      readyState: 1,
+      deserializeAttachment: () => ({ mark: 'X', token: playerX.token }),
+      send: vi.fn(),
+    };
+    const socketO = {
+      readyState: 1,
+      deserializeAttachment: () => ({ mark: 'O', token: playerO.token }),
+      send: vi.fn(),
+    };
+    ctx.sockets.push(socketX, socketO);
+    const stored = await ctx.storage.get('room');
+    stored.board = ['X', 'X', null, 'O', 'O', null, null, null, null];
+    stored.turn = 'X';
+    await ctx.storage.put('room', stored);
+
+    await room.webSocketMessage(socketX, JSON.stringify({ type: 'move', index: 2 }));
+    await room.webSocketMessage(socketX, JSON.stringify({ type: 'rematch' }));
+
+    expect(await ctx.storage.get('room')).toMatchObject({
+      status: 'finished',
+      rematchVotes: { X: true, O: false },
+    });
+
+    await room.webSocketMessage(socketO, JSON.stringify({ type: 'rematch' }));
+
+    expect(await ctx.storage.get('room')).toMatchObject({
+      board: Array(9).fill(null),
+      status: 'playing',
+      turn: 'X',
+      winner: null,
+      rematchVotes: { X: false, O: false },
+    });
+  });
+
   it('limits Territory Loop rooms to ten players and bots total', async () => {
     const ctx = createContext();
     const room = new ArcadeGameRoom(ctx);
@@ -120,23 +166,24 @@ describe('ArcadeGameRoom', () => {
     expect(state.players[1]).toHaveProperty('territoryY');
   });
 
-  it('creates a gigantic Territory map and scales player spawns', async () => {
+  it('creates a custom Territory map and scales player spawns', async () => {
     const ctx = createContext();
     const room = new ArcadeGameRoom(ctx);
     const response = await room.fetch(post('/create', {
       game: 'territory',
       botCount: 1,
-      mapSize: 'gigantic',
+      mapWidth: 450,
+      mapHeight: 500,
     }));
     const created = await response.json();
     const stored = await ctx.storage.get('room');
 
     expect(response.status).toBe(201);
-    expect(created.mapSize).toBe('gigantic');
-    expect(stored.territory).toMatchObject({ width: 300, height: 300 });
-    expect(stored.territory.owners).toHaveLength(90_000);
-    expect(stored.players[0]).toMatchObject({ territoryX: 30, territoryY: 30 });
-    expect(stored.players[1]).toMatchObject({ territoryX: 269, territoryY: 269 });
+    expect(created).toMatchObject({ mapWidth: 450, mapHeight: 500 });
+    expect(stored.territory).toMatchObject({ width: 450, height: 500 });
+    expect(stored.territory.owners).toHaveLength(225_000);
+    expect(stored.players[0]).toMatchObject({ territoryX: 45, territoryY: 50 });
+    expect(stored.players[1]).toMatchObject({ territoryX: 404, territoryY: 449 });
   });
 
   it('lets a completed loop take enclosed enemy territory', async () => {
@@ -236,6 +283,13 @@ describe('ArcadeGameRoom', () => {
 
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: expect.stringContaining('map size') });
+
+    const oversized = await room.fetch(post('/create', {
+      game: 'territory',
+      mapWidth: 501,
+      mapHeight: 500,
+    }));
+    expect(oversized.status).toBe(400);
   });
 
   it('rejects unsupported games and invalid bot counts', async () => {
@@ -381,6 +435,54 @@ describe('ArcadeGameRoom', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('restarts an online voxel match after every human player requests a rematch', async () => {
+    const ctx = createContext();
+    const room = new ArcadeGameRoom(ctx);
+    const created = await room.fetch(post('/create', {
+      game: 'voxel-shooter',
+      mode: 'ffa',
+      teamCount: 0,
+    }));
+    const host = await created.json();
+    const joined = await room.fetch(post('/join', { game: 'voxel-shooter' }));
+    const opponent = await joined.json();
+    const stored = await ctx.storage.get('room');
+    stored.finished = true;
+    stored.winner = { playerId: host.playerId };
+    stored.players[0].kills = 10;
+    stored.players[0].health = 0;
+    stored.players[0].alive = false;
+    await ctx.storage.put('room', stored);
+
+    const hostSocket = {
+      readyState: 1,
+      deserializeAttachment: () => ({ token: host.token }),
+      send: vi.fn(),
+    };
+    const opponentSocket = {
+      readyState: 1,
+      deserializeAttachment: () => ({ token: opponent.token }),
+      send: vi.fn(),
+    };
+    ctx.sockets.push(hostSocket, opponentSocket);
+
+    await room.webSocketMessage(hostSocket, JSON.stringify({ type: 'rematch' }));
+    expect(await ctx.storage.get('room')).toMatchObject({
+      finished: true,
+      players: [{ rematchVote: true }, { rematchVote: false }],
+    });
+
+    await room.webSocketMessage(opponentSocket, JSON.stringify({ type: 'rematch' }));
+    expect(await ctx.storage.get('room')).toMatchObject({
+      finished: false,
+      winner: null,
+      players: [
+        { kills: 0, deaths: 0, health: 100, alive: true, rematchVote: false },
+        { kills: 0, deaths: 0, health: 100, alive: true, rematchVote: false },
+      ],
+    });
   });
 
   it('ends a free-for-all when a player reaches ten eliminations', async () => {

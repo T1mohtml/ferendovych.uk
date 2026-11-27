@@ -395,7 +395,7 @@ export default function SpaceShooter() {
               Tougher ships take more hits and pay a bigger bounty.
             </p>
             <button type="button" className="arcade-button" onClick={hud.phase === 'paused' ? togglePause : startGame}>
-              {hud.phase === 'paused' ? 'Back to it' : hud.phase === 'gameover' ? 'Run it back' : 'Launch'}
+              {hud.phase === 'paused' ? 'Back to it' : hud.phase === 'gameover' ? 'Play again' : 'Launch'}
             </button>
           </div>
         )}

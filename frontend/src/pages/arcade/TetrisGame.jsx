@@ -227,7 +227,7 @@ export default function TetrisGame() {
       <div className="arcade-game-controls">
         {!game.running && (
           <button type="button" className="arcade-button" onClick={startGame}>
-            {game.gameOver ? 'New game' : game.started ? 'Resume' : 'Start game'}
+            {game.gameOver ? 'Play again' : game.started ? 'Resume' : 'Start game'}
           </button>
         )}
         {game.running && (

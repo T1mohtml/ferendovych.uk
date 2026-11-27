@@ -434,7 +434,7 @@ function TerritoryGame() {
           <div className="arcade-game-controls">
             {!game.running && (
               <button type="button" className="arcade-button" onClick={game.gameOver ? resetGame : startGame}>
-                {game.gameOver ? 'New run' : game.started ? 'Resume' : 'Start run'}
+                {game.gameOver ? 'Play again' : game.started ? 'Resume' : 'Start run'}
               </button>
             )}
             {game.running && (

@@ -134,6 +134,15 @@ export default function TicTacToeOnline({ onExit }) {
     socket.send(JSON.stringify({ type: 'move', index }));
   };
 
+  const requestRematch = () => {
+    const socket = socketRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      setError('Reconnect before requesting a rematch.');
+      return;
+    }
+    socket.send(JSON.stringify({ type: 'rematch' }));
+  };
+
   const copyInviteCode = async () => {
     try {
       await navigator.clipboard.writeText(room.code);
@@ -160,10 +169,13 @@ export default function TicTacToeOnline({ onExit }) {
   };
 
   useEffect(() => {
+    if (game?.status !== 'finished') {
+      submittedWinRef.current = false;
+      return;
+    }
     if (
       !user
       || !room
-      || game?.status !== 'finished'
       || game.winner !== room.mark
       || submittedWinRef.current
     ) return;
@@ -184,9 +196,15 @@ export default function TicTacToeOnline({ onExit }) {
   if (game?.status === 'waiting') {
     status = 'Waiting for a friend to join. Share your invite code.';
   } else if (game?.status === 'finished') {
-    status = game.winner
-    ? game.winner === room.mark ? 'You win! Nice one.' : `${game.names?.[game.winner] || 'Your friend'} takes this round.`
-      : 'A perfectly annoying draw.';
+    const ownVote = game.rematchVotes?.[room.mark];
+    const friendVote = game.rematchVotes?.[room.mark === 'X' ? 'O' : 'X'];
+    status = ownVote
+      ? 'Waiting for your friend to choose Play again…'
+      : friendVote
+        ? 'Your friend wants another round. Choose Play again to restart together.'
+        : game.winner
+          ? game.winner === room.mark ? 'You win! Nice one.' : `${game.names?.[game.winner] || 'Your friend'} takes this round.`
+          : 'A perfectly annoying draw.';
   } else if (game?.status === 'playing') {
     const otherMark = room.mark === 'X' ? 'O' : 'X';
     if (!game.connected[room.mark]) {
@@ -342,6 +360,16 @@ export default function TicTacToeOnline({ onExit }) {
                 </button>
               ))}
             </div>
+          )}
+          {game?.status === 'finished' && (
+            <button
+              type="button"
+              className="arcade-button"
+              onClick={requestRematch}
+              disabled={!game.connected?.[room.mark] || Boolean(game.rematchVotes?.[room.mark])}
+            >
+              {game.rematchVotes?.[room.mark] ? 'Waiting for friend…' : 'Play again'}
+            </button>
           )}
           {error && <p className="arcade-error" role="alert">{error}</p>}
           <div className="arcade-game-controls">

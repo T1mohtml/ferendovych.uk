@@ -1,6 +1,8 @@
 const SESSION_TTL = 30 * 24 * 60 * 60 * 1000;
 const ROOM_TTL = 24 * 60 * 60 * 1000;
 const MAX_PLAYERS = 10;
+const MIN_TERRITORY_DIMENSION = 100;
+const MAX_TERRITORY_DIMENSION = 500;
 const GAMES = new Set(['tictactoe', 'territory', 'snake', 'tetris', 'space', 'runner', 'pulse', 'voxel-shooter']);
 const encoder = new TextEncoder();
 
@@ -71,6 +73,13 @@ function validRoom(room) {
     && Number.isInteger(room.maxPlayers)
     && room.maxPlayers >= 2
     && room.maxPlayers <= MAX_PLAYERS
+    && (room.game !== 'territory'
+      || (Number.isInteger(room.mapWidth)
+        && room.mapWidth >= MIN_TERRITORY_DIMENSION
+        && room.mapWidth <= MAX_TERRITORY_DIMENSION
+        && Number.isInteger(room.mapHeight)
+        && room.mapHeight >= MIN_TERRITORY_DIMENSION
+        && room.mapHeight <= MAX_TERRITORY_DIMENSION))
     && Number.isFinite(room.createdAt)
     && Number.isFinite(room.expiresAt);
 }
@@ -257,6 +266,8 @@ export class ArcadeDirectory {
       code: room.code,
       name: room.name,
       game: room.game,
+      mapWidth: room.mapWidth,
+      mapHeight: room.mapHeight,
       mode: room.mode === 'teams' ? 'teams' : 'ffa',
       teamCount: room.mode === 'teams' ? room.teamCount : 0,
       owner: room.owner,

@@ -12,10 +12,8 @@ const DIRECTIONS = {
   d: { x: 1, y: 0 },
 };
 const TERRITORY_COLORS = ['#7df0c2', '#ff7890', '#7db6ff', '#ffd166', '#d79aff', '#ff9f5a', '#61e5e8', '#c4e86b', '#f28bd1', '#a8a6ff'];
-const TERRITORY_MAP_SIZES = {
-  standard: { label: 'Standard', width: 100, height: 100 },
-  gigantic: { label: 'Gigantic', width: 300, height: 300 },
-};
+const MIN_TERRITORY_DIMENSION = 100;
+const MAX_TERRITORY_DIMENSION = 500;
 
 function getErrorMessage(error) {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
@@ -31,7 +29,8 @@ export default function TerritoryOnline({ onBack }) {
   const [roomName, setRoomName] = useState('');
   const [visibility, setVisibility] = useState('public');
   const [mode, setMode] = useState('ffa');
-  const [mapSize, setMapSize] = useState('standard');
+  const [mapWidth, setMapWidth] = useState('500');
+  const [mapHeight, setMapHeight] = useState('500');
   const [teamCount, setTeamCount] = useState(2);
   const [botCount, setBotCount] = useState(2);
   const [room, setRoom] = useState(null);
@@ -50,6 +49,11 @@ export default function TerritoryOnline({ onBack }) {
   const directionRef = useRef({ x: 1, y: 0 });
   const draggingRef = useRef(null);
   const submittedBestRef = useRef(0);
+  const validMapDimensions = [mapWidth, mapHeight].every((dimension) => (
+    Number.isInteger(Number(dimension))
+    && Number(dimension) >= MIN_TERRITORY_DIMENSION
+    && Number(dimension) <= MAX_TERRITORY_DIMENSION
+  ));
 
   snapshotRef.current = snapshot;
 
@@ -251,7 +255,8 @@ export default function TerritoryOnline({ onBack }) {
           botCount: action === 'create' ? botCount : 0,
           mode,
           teamCount: mode === 'teams' ? teamCount : 0,
-          mapSize,
+          mapWidth: Number(mapWidth),
+          mapHeight: Number(mapHeight),
           roomName,
           visibility,
         }),
@@ -357,18 +362,29 @@ export default function TerritoryOnline({ onBack }) {
             <option value="ffa">Free-for-all</option>
             <option value="teams">Teams</option>
           </select>
-          <label htmlFor="territory-online-map-size">Map size for new rooms</label>
-          <select
-            id="territory-online-map-size"
-            value={mapSize}
-            onChange={(event) => setMapSize(event.target.value)}
-          >
-            {Object.entries(TERRITORY_MAP_SIZES).map(([size, option]) => (
-              <option key={size} value={size}>
-                {option.label} · {option.width} × {option.height}
-              </option>
-            ))}
-          </select>
+          <label htmlFor="territory-online-map-width">Map width (100–500)</label>
+          <input
+            id="territory-online-map-width"
+            type="number"
+            min={MIN_TERRITORY_DIMENSION}
+            max={MAX_TERRITORY_DIMENSION}
+            step="1"
+            value={mapWidth}
+            onChange={(event) => setMapWidth(event.target.value)}
+          />
+          <label htmlFor="territory-online-map-height">Map height (100–500)</label>
+          <input
+            id="territory-online-map-height"
+            type="number"
+            min={MIN_TERRITORY_DIMENSION}
+            max={MAX_TERRITORY_DIMENSION}
+            step="1"
+            value={mapHeight}
+            onChange={(event) => setMapHeight(event.target.value)}
+          />
+          <p className="arcade-note arcade-territory-size-note">
+            Pick the dimensions for the room you create. Everyone who joins shares that same map.
+          </p>
           {mode === 'teams' && (
             <>
               <label htmlFor="territory-online-teams">Number of teams</label>
@@ -399,7 +415,7 @@ export default function TerritoryOnline({ onBack }) {
             type="button"
             className="arcade-button"
             onClick={() => requestRoom('create')}
-            disabled={busy || !user || roomName.trim().length < 2}
+            disabled={busy || !user || roomName.trim().length < 2 || !validMapDimensions}
           >
             {busy ? 'Opening room…' : 'Create room'}
           </button>
@@ -436,7 +452,13 @@ export default function TerritoryOnline({ onBack }) {
                 <li key={publicRoom.code}>
                   <div>
                     <strong>{publicRoom.name}</strong>
-                    <span>{publicRoom.owner} · {publicRoom.playerCount}/{publicRoom.maxPlayers} players · {publicRoom.mode === 'teams' ? `${publicRoom.teamCount} teams` : 'Free-for-all'}</span>
+                    <span>
+                      {publicRoom.owner} · {publicRoom.playerCount}/{publicRoom.maxPlayers} players
+                      {publicRoom.mapWidth && publicRoom.mapHeight
+                        ? ` · ${publicRoom.mapWidth} × ${publicRoom.mapHeight}`
+                        : ''}
+                      {' · '}{publicRoom.mode === 'teams' ? `${publicRoom.teamCount} teams` : 'Free-for-all'}
+                    </span>
                   </div>
                   <button
                     type="button"

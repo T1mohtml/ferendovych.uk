@@ -221,6 +221,15 @@ export default function VoxelShooter() {
     }
   };
 
+  const requestRematch = () => {
+    const socket = socketRef.current;
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'rematch' }));
+    } else {
+      setError('Reconnect before requesting a rematch.');
+    }
+  };
+
   const fire = () => {
     const socket = socketRef.current;
     const self = snapshotRef.current?.players
@@ -771,6 +780,23 @@ export default function VoxelShooter() {
           <div className="arcade-voxel-result">Respawning…</div>
         )}
       </div>
+      {snapshot?.finished && (
+        <div className="arcade-game-controls">
+          <p className="arcade-note" aria-live="polite">
+            {self?.rematchVote
+              ? 'Waiting for the other players to choose Play again…'
+              : 'All players must choose Play again to restart this match.'}
+          </p>
+          <button
+            type="button"
+            className="arcade-button"
+            onClick={requestRematch}
+            disabled={!self?.connected || self.rematchVote}
+          >
+            {self?.rematchVote ? 'Waiting for players…' : 'Play again'}
+          </button>
+        </div>
+      )}
       <div className="arcade-voxel-controls" aria-label="Touch controls">
         <div className="arcade-voxel-dpad">
           <button type="button" aria-label="Move forward" onPointerDown={() => setTouchKey('KeyW', true)} onPointerUp={() => setTouchKey('KeyW', false)} onPointerLeave={() => setTouchKey('KeyW', false)}>▲</button>

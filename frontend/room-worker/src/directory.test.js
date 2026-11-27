@@ -73,6 +73,8 @@ describe('ArcadeDirectory', () => {
       code: 'ABCDEFG',
       name: 'Late night lobby',
       game: 'territory',
+      mapWidth: 450,
+      mapHeight: 500,
       mode: 'teams',
       teamCount: 2,
       owner: 'Player One',
@@ -88,7 +90,7 @@ describe('ArcadeDirectory', () => {
 
     const roomsResponse = await directory.fetch(new Request('https://directory/rooms?game=territory'));
     expect(await roomsResponse.json()).toMatchObject({
-      rooms: [{ code: 'ABCDEFG', onlineCount: 1 }],
+      rooms: [{ code: 'ABCDEFG', onlineCount: 1, mapWidth: 450, mapHeight: 500 }],
     });
 
     await directory.fetch(post('/room', { ...room, onlineCount: 0 }));

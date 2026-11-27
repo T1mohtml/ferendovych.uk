@@ -836,6 +836,11 @@
   font: inherit;
 }
 
+.arcade-territory-size-note {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
 .arcade-territory-map-wrap {
   overflow: hidden;
   border: 1px solid rgba(61, 214, 208, 0.3);

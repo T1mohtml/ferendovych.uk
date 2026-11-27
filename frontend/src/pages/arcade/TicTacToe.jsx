@@ -165,7 +165,7 @@ export default function TicTacToe() {
           </div>
           <div className="arcade-game-controls">
             {(winner || isDraw) && (
-              <button type="button" className="arcade-button" onClick={resetRound}>Run it back</button>
+              <button type="button" className="arcade-button" onClick={resetRound}>Play again</button>
             )}
             <button type="button" className="arcade-quiet-button" onClick={changeMode}>Change mode</button>
           </div>

@@ -11,6 +11,8 @@ const TERRITORY_SIZES = {
   standard: { width: 100, height: 100 },
   gigantic: { width: 300, height: 300 },
 };
+const MIN_TERRITORY_DIMENSION = 100;
+const MAX_TERRITORY_DIMENSION = 500;
 const TERRITORY_SPAWNS = [
   { x: 10, y: 10 },
   { x: 89, y: 89 },
@@ -105,6 +107,9 @@ function spawnPoint(index) {
 }
 
 function territoryDimensions(room) {
+  if (Number.isInteger(room.mapWidth) && Number.isInteger(room.mapHeight)) {
+    return { width: room.mapWidth, height: room.mapHeight };
+  }
   return Object.hasOwn(TERRITORY_SIZES, room.mapSize)
     ? TERRITORY_SIZES[room.mapSize]
     : TERRITORY_SIZES.standard;
@@ -409,6 +414,7 @@ export class TicTacToeRoom {
         expiresAt: Date.now() + ROOM_TTL,
         board: Array(9).fill(null),
         players: { X: token, O: null },
+        rematchVotes: { X: false, O: false },
         status: 'waiting',
         turn: 'X',
         winner: null,
@@ -425,6 +431,7 @@ export class TicTacToeRoom {
       if (!room) return jsonResponse({ error: 'Room not found. Check the code and try again.' }, 404);
       if (room.players.O) return jsonResponse({ error: 'That room already has two players.' }, 409);
       room.names ||= { X: 'Player 1', O: null };
+      room.rematchVotes ||= { X: false, O: false };
       room.createdAt ||= Date.now();
       room.expiresAt ||= Date.now() + ROOM_TTL;
       let body;
@@ -478,6 +485,30 @@ export class TicTacToeRoom {
       return;
     }
 
+    if (payload?.type === 'rematch') {
+      const attachment = socket.deserializeAttachment();
+      const room = await this.ctx.storage.get(ROOM_KEY);
+      const mark = room && attachment ? findPlayerMark(room, attachment.token) : null;
+      if (!room || !mark || mark !== attachment.mark || room.status !== 'finished') {
+        socket.send(JSON.stringify({ type: 'error', message: 'A rematch is not available yet.' }));
+        return;
+      }
+
+      room.rematchVotes ||= { X: false, O: false };
+      room.rematchVotes[mark] = true;
+      if (room.players.X && room.players.O && room.rematchVotes.X && room.rematchVotes.O) {
+        room.board = Array(9).fill(null);
+        room.status = 'playing';
+        room.turn = 'X';
+        room.winner = null;
+        room.rematchVotes = { X: false, O: false };
+      }
+      await this.ctx.storage.put(ROOM_KEY, room);
+      await this.ctx.storage.setAlarm(Date.now() + ROOM_TTL);
+      await this.broadcast();
+      return;
+    }
+
     if (payload?.type !== 'move' || !Number.isInteger(payload.index) || payload.index < 0 || payload.index > 8) {
       socket.send(JSON.stringify({ type: 'error', message: 'That move is not valid.' }));
       return;
@@ -495,6 +526,7 @@ export class TicTacToeRoom {
     room.board[payload.index] = mark;
     room.winner = findWinner(room.board);
     room.status = room.winner || room.board.every(Boolean) ? 'finished' : 'playing';
+    if (room.status === 'finished') room.rematchVotes = { X: false, O: false };
     if (room.status === 'playing') room.turn = mark === 'X' ? 'O' : 'X';
 
     await this.ctx.storage.put(ROOM_KEY, room);
@@ -542,6 +574,7 @@ export class TicTacToeRoom {
       status: room.status,
       turn: room.turn,
       winner: room.winner,
+      rematchVotes: room.rematchVotes || { X: false, O: false },
       names: room.names,
       roomName: room.name,
     });
@@ -582,6 +615,8 @@ export class ArcadeGameRoom {
           !player.bot && connectedTokens.has(player.token)
         )).length,
         maxPlayers: MAX_PLAYERS,
+        mapWidth: room.territory?.width,
+        mapHeight: room.territory?.height,
         createdAt: room.createdAt,
         expiresAt: room.expiresAt,
       }),
@@ -614,6 +649,22 @@ export class ArcadeGameRoom {
       const mapSize = body.game === 'territory' ? body.mapSize ?? 'standard' : 'standard';
       if (body.game === 'territory' && !Object.hasOwn(TERRITORY_SIZES, mapSize)) {
         return jsonResponse({ error: 'Choose a supported Territory Loop map size.' }, 400);
+      }
+      const presetSize = TERRITORY_SIZES[mapSize];
+      const mapWidth = body.game === 'territory' ? body.mapWidth ?? presetSize.width : undefined;
+      const mapHeight = body.game === 'territory' ? body.mapHeight ?? presetSize.height : undefined;
+      if (
+        body.game === 'territory'
+        && (!Number.isInteger(mapWidth)
+          || mapWidth < MIN_TERRITORY_DIMENSION
+          || mapWidth > MAX_TERRITORY_DIMENSION
+          || !Number.isInteger(mapHeight)
+          || mapHeight < MIN_TERRITORY_DIMENSION
+          || mapHeight > MAX_TERRITORY_DIMENSION)
+      ) {
+        return jsonResponse({
+          error: `Choose map dimensions between ${MIN_TERRITORY_DIMENSION} and ${MAX_TERRITORY_DIMENSION} cells.`,
+        }, 400);
       }
       const mode = body.mode === 'teams' ? 'teams' : 'ffa';
       const teamCount = mode === 'teams' ? body.teamCount : 0;
@@ -651,6 +702,7 @@ export class ArcadeGameRoom {
         alive: true,
         kills: 0,
         deaths: 0,
+        rematchVote: false,
         ...spawnPoint(0),
         yaw: Math.PI,
         pitch: 0,
@@ -672,6 +724,7 @@ export class ArcadeGameRoom {
           alive: true,
           kills: 0,
           deaths: 0,
+          rematchVote: false,
           ...spawnPoint(index + 1),
           yaw: Math.PI,
           pitch: 0,
@@ -686,6 +739,8 @@ export class ArcadeGameRoom {
         visibility: body.visibility === 'private' ? 'private' : 'public',
         game: body.game,
         mapSize,
+        mapWidth,
+        mapHeight,
         mode,
         teamCount,
         players,
@@ -702,6 +757,8 @@ export class ArcadeGameRoom {
         playerId: players[0].id,
         game: room.game,
         mapSize: room.mapSize,
+        mapWidth: room.mapWidth,
+        mapHeight: room.mapHeight,
         roomName: room.name,
         visibility: room.visibility,
         mode: room.mode,
@@ -750,6 +807,7 @@ export class ArcadeGameRoom {
         alive: true,
         kills: 0,
         deaths: 0,
+        rematchVote: false,
         ...position,
         yaw: Math.PI,
         pitch: 0,
@@ -855,6 +913,42 @@ export class ArcadeGameRoom {
 
       player.team = payload.team;
       await this.ctx.storage.put(ROOM_KEY, room);
+      await this.broadcast();
+      return;
+    }
+
+    if (payload?.type === 'rematch') {
+      if (room.game !== 'voxel-shooter' || !room.finished) {
+        socket.send(JSON.stringify({ type: 'error', message: 'A rematch is not available yet.' }));
+        return;
+      }
+
+      player.rematchVote = true;
+      const humanPlayers = room.players.filter((entry) => !entry.bot);
+      if (humanPlayers.length > 0 && humanPlayers.every((entry) => entry.rematchVote)) {
+        room.finished = false;
+        room.winner = null;
+        room.lastTickAt = now;
+        room.players.forEach((entry, index) => {
+          entry.score = 0;
+          entry.progress = 0;
+          entry.finished = false;
+          entry.kills = 0;
+          entry.deaths = 0;
+          entry.health = 100;
+          entry.alive = true;
+          entry.rematchVote = false;
+          delete entry.respawnAt;
+          delete entry.lastShotAt;
+          Object.assign(entry, spawnPoint(index));
+          entry.yaw = Math.PI;
+          entry.pitch = 0;
+          entry.lastPositionAt = now;
+        });
+      }
+
+      await this.ctx.storage.put(ROOM_KEY, room);
+      await this.scheduleNextAlarm(room);
       await this.broadcast();
       return;
     }
@@ -1080,6 +1174,7 @@ export class ArcadeGameRoom {
       alive: player.alive,
       kills: player.kills,
       deaths: player.deaths,
+      rematchVote: Boolean(player.rematchVote),
       territoryX: player.territoryX,
       territoryY: player.territoryY,
       territoryTrail: player.territoryTrail,
@@ -1089,6 +1184,8 @@ export class ArcadeGameRoom {
       type: 'state',
       game: room.game,
       mapSize: room.mapSize || 'standard',
+      mapWidth: room.territory?.width,
+      mapHeight: room.territory?.height,
       mode: room.mode,
       teamCount: room.teamCount,
       teamScores: getTeamScores(room.players, room.teamCount),
