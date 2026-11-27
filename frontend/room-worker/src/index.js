@@ -1844,13 +1844,16 @@ export class ArcadeChatRoom {
       const attachment = candidate.deserializeAttachment();
       const isAdmin = attachment?.isAdmin === true;
       const isOwner = attachment?.profileId === room.ownerId;
-      const canManage = isAdmin || isOwner;
       candidate.send(JSON.stringify({
         ...state,
         isAdmin,
         isOwner,
         members: [...members.values()].map((member) => (
-          canManage ? member : { username: member.username, isAdmin: member.isAdmin, isOwner: member.isOwner }
+          isAdmin
+            ? member
+            : isOwner
+              ? { profileId: member.profileId, username: member.username, isOwner: member.isOwner }
+              : { username: member.username, isOwner: member.isOwner }
         )),
         ...(isAdmin ? {
           bannedMembers: [

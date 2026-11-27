@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useArcadeProfile } from './ArcadeProfileContext.js';
 
 function getErrorMessage(error) {
@@ -22,7 +21,6 @@ export default function ArcadeChat() {
   const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(false);
   const socketRef = useRef(null);
-  const messagesEndRef = useRef(null);
 
   useEffect(() => () => socketRef.current?.close(), []);
 
@@ -45,10 +43,6 @@ export default function ArcadeChat() {
       window.clearInterval(interval);
     };
   }, []);
-
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView?.({ block: 'end' });
-  }, [snapshot?.messages?.length]);
 
   const connect = (code) => {
     socketRef.current?.close();
@@ -135,8 +129,7 @@ export default function ArcadeChat() {
     setCopyMessage('');
   };
 
-  const sendMessage = (event) => {
-    event.preventDefault();
+  const sendMessage = () => {
     const text = draft.trim();
     const socket = socketRef.current;
     if (!text || socket?.readyState !== WebSocket.OPEN) return;
@@ -189,7 +182,6 @@ export default function ArcadeChat() {
             Make a public hangout or share a private room code. Rooms have no app-set member limit.
           </p>
         </div>
-        <Link className="arcade-quiet-button" to="/arcade/admin">Chat admin</Link>
       </div>
 
       {!user && <p className="arcade-note">Choose an Arcade nickname above before joining a room.</p>}
@@ -313,9 +305,8 @@ export default function ArcadeChat() {
                   </li>
                 ))}
                 {!snapshot?.messages?.length && <li className="arcade-note">No messages yet. Start the conversation.</li>}
-                <li ref={messagesEndRef} aria-hidden="true" />
               </ol>
-              <form className="arcade-chat-send" onSubmit={sendMessage}>
+              <div className="arcade-chat-send">
                 <label className="arcade-sr-only" htmlFor="arcade-chat-message">Message this room</label>
                 <input
                   id="arcade-chat-message"
@@ -324,11 +315,17 @@ export default function ArcadeChat() {
                   maxLength={500}
                   placeholder="Say something…"
                   disabled={!connected}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                      event.preventDefault();
+                      sendMessage();
+                    }
+                  }}
                 />
-                <button type="submit" className="arcade-button" disabled={!connected || !draft.trim()}>
+                <button type="button" className="arcade-button" onClick={sendMessage} disabled={!connected || !draft.trim()}>
                   Send
                 </button>
-              </form>
+              </div>
             </section>
             <aside className="arcade-chat-members" aria-label="Room members">
               <h3>Here now · {snapshot?.members?.length || 0}</h3>
@@ -338,7 +335,7 @@ export default function ArcadeChat() {
                     <span>
                       {member.username}
                       {member.isOwner ? ' · host' : ''}
-                      {member.isAdmin ? ' · admin' : ''}
+                      {snapshot?.isAdmin && member.isAdmin ? ' · admin' : ''}
                     </span>
                     {snapshot?.isAdmin && member.profileId !== user?.id && member.profileId && (
                       <div className="arcade-chat-member-actions">

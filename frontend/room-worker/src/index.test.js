@@ -793,7 +793,14 @@ describe('ArcadeChatRoom', () => {
     expect(ownerState.members).toHaveLength(12);
     expect(ownerState.isOwner).toBe(true);
     expect(ownerState.isAdmin).toBe(false);
-    expect(JSON.parse(sockets[1].send.mock.calls.at(-1)[0]).isAdmin).toBe(true);
+    expect(ownerState.members.find((member) => member.username === 'Player1')).not.toHaveProperty('isAdmin');
+    const regularState = JSON.parse(sockets[2].send.mock.calls.at(-1)[0]);
+    expect(regularState.members.every((member) => (
+      !Object.hasOwn(member, 'profileId') && !Object.hasOwn(member, 'isAdmin')
+    ))).toBe(true);
+    const adminState = JSON.parse(sockets[1].send.mock.calls.at(-1)[0]);
+    expect(adminState.isAdmin).toBe(true);
+    expect(adminState.members.find((member) => member.profileId === ownerId).isAdmin).toBe(false);
 
     const targetId = sockets[2].deserializeAttachment().profileId;
     await room.webSocketMessage(sockets[0], JSON.stringify({
