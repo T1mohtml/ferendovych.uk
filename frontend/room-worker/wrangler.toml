@@ -10,6 +10,10 @@ class_name = "TicTacToeRoom"
 name = "ARCADE_ROOMS"
 class_name = "ArcadeGameRoom"
 
+[[durable_objects.bindings]]
+name = "ARCADE_DIRECTORY"
+class_name = "ArcadeDirectory"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["TicTacToeRoom"]
@@ -17,3 +21,7 @@ new_sqlite_classes = ["TicTacToeRoom"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["ArcadeGameRoom"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["ArcadeDirectory"]

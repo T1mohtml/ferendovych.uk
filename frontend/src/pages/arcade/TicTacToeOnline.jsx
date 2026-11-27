@@ -1,19 +1,53 @@
 import { useEffect, useRef, useState } from 'react';
+import { useArcadeProfile } from './ArcadeProfileContext.js';
 
 function getErrorMessage(error) {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
 }
 
 export default function TicTacToeOnline({ onExit }) {
+  const { user } = useArcadeProfile();
   const [roomCode, setRoomCode] = useState('');
+  const [roomName, setRoomName] = useState('');
+  const [visibility, setVisibility] = useState('public');
+  const [publicRooms, setPublicRooms] = useState([]);
+  const [leaderboard, setLeaderboard] = useState([]);
   const [room, setRoom] = useState(null);
   const [game, setGame] = useState(null);
   const [error, setError] = useState('');
   const [copyMessage, setCopyMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const socketRef = useRef(null);
+  const submittedWinRef = useRef(false);
 
   useEffect(() => () => socketRef.current?.close(), []);
+
+  useEffect(() => {
+    if (room) return undefined;
+    let active = true;
+    const loadDirectory = () => {
+      Promise.all([
+        fetch('/api/rooms?game=tictactoe').then((response) => response.json()),
+        fetch('/api/leaderboard?game=tictactoe').then((response) => response.json()),
+      ])
+        .then(([roomResult, scoreResult]) => {
+          if (!active) return;
+          if (roomResult.error) throw new Error(roomResult.error);
+          if (scoreResult.error) throw new Error(scoreResult.error);
+          setPublicRooms(roomResult.rooms || []);
+          setLeaderboard(scoreResult.entries || []);
+        })
+        .catch((requestError) => {
+          if (active) setError(getErrorMessage(requestError));
+        });
+    };
+    loadDirectory();
+    const refresh = window.setInterval(loadDirectory, 15_000);
+    return () => {
+      active = false;
+      window.clearInterval(refresh);
+    };
+  }, [room]);
 
   const connectToRoom = (playerRoom) => {
     socketRef.current?.close();
@@ -62,12 +96,25 @@ export default function TicTacToeOnline({ onExit }) {
       const response = await fetch('/api/multiplayer', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, code }),
+        body: JSON.stringify({
+          action,
+          code,
+          game: 'tictactoe',
+          roomName,
+          visibility,
+        }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Could not open that room.');
 
-      const playerRoom = { code: result.code, token: result.token, mark: result.mark };
+      const playerRoom = {
+        code: result.code,
+        token: result.token,
+        mark: result.mark,
+        roomName: result.roomName,
+        visibility: result.visibility,
+      };
+      submittedWinRef.current = false;
       setRoom(playerRoom);
       connectToRoom(playerRoom);
     } catch (requestError) {
@@ -112,12 +159,33 @@ export default function TicTacToeOnline({ onExit }) {
     onExit();
   };
 
+  useEffect(() => {
+    if (
+      !user
+      || !room
+      || game?.status !== 'finished'
+      || game.winner !== room.mark
+      || submittedWinRef.current
+    ) return;
+    submittedWinRef.current = true;
+    fetch('/api/score', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ game: 'tictactoe', score: 1 }),
+    })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not save your win.');
+      })
+      .catch((requestError) => setError(getErrorMessage(requestError)));
+  }, [game?.status, game?.winner, room, user]);
+
   let status = 'Connecting to the room…';
   if (game?.status === 'waiting') {
     status = 'Waiting for a friend to join. Share your invite code.';
   } else if (game?.status === 'finished') {
     status = game.winner
-      ? game.winner === room.mark ? 'You win! Nice one.' : 'Your friend takes this round.'
+    ? game.winner === room.mark ? 'You win! Nice one.' : `${game.names?.[game.winner] || 'Your friend'} takes this round.`
       : 'A perfectly annoying draw.';
   } else if (game?.status === 'playing') {
     const otherMark = room.mark === 'X' ? 'O' : 'X';
@@ -140,19 +208,41 @@ export default function TicTacToeOnline({ onExit }) {
       <div className="arcade-game-heading">
         <div>
           <h2 id="tic-tac-toe-online-title">Tic-tac-toe: invite a friend</h2>
-          <p className="arcade-game-description">A private room, live moves, no account needed.</p>
+          <p className="arcade-game-description">Live turns, a shareable room code, and player names from your arcade profile.</p>
         </div>
         <span className="arcade-game-tag">online</span>
       </div>
 
       {!room ? (
         <>
+          <label className="arcade-room-bots" htmlFor="tictactoe-room-name">
+            Room name
+            <input
+              id="tictactoe-room-name"
+              value={roomName}
+              onChange={(event) => setRoomName(event.target.value)}
+              minLength={2}
+              maxLength={32}
+              placeholder="Tic-tac-toe room"
+            />
+          </label>
+          <label className="arcade-room-bots" htmlFor="tictactoe-room-visibility">
+            Visibility
+            <select
+              id="tictactoe-room-visibility"
+              value={visibility}
+              onChange={(event) => setVisibility(event.target.value)}
+            >
+              <option value="public">Public — anyone can join</option>
+              <option value="private">Private — invite code only</option>
+            </select>
+          </label>
           <div className="arcade-online-controls">
             <button
               type="button"
               className="arcade-button"
               onClick={() => requestRoom('create')}
-              disabled={busy}
+              disabled={busy || !user || roomName.trim().length < 2}
             >
               {busy ? 'Opening room…' : 'Create invite room'}
             </button>
@@ -175,9 +265,46 @@ export default function TicTacToeOnline({ onExit }) {
                   aria-describedby="arcade-room-code-hint"
                   required
                 />
-                <button type="submit" className="arcade-button" disabled={busy || roomCode.length !== 7}>
+                <button type="submit" className="arcade-button" disabled={busy || !user || roomCode.length !== 7}>
                   Join room
                 </button>
+              </div>
+              {!user && <p className="arcade-note">Choose a player name above before playing online.</p>}
+              <div className="arcade-directory-section">
+                <h3>Public Tic-tac-toe rooms</h3>
+                {publicRooms.length ? (
+                  <ul className="arcade-directory-list">
+                    {publicRooms.map((publicRoom) => (
+                      <li key={publicRoom.code}>
+                        <div>
+                          <strong>{publicRoom.name}</strong>
+                          <span>{publicRoom.owner} · {publicRoom.playerCount}/2 players</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="arcade-button"
+                          onClick={() => requestRoom('join', publicRoom.code)}
+                          disabled={busy || !user || publicRoom.playerCount >= 2}
+                        >
+                          Join
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="arcade-note">No public rooms yet.</p>}
+              </div>
+              <div className="arcade-directory-section">
+                <h3>All-time wins</h3>
+                {leaderboard.length ? (
+                  <ol className="arcade-room-standings">
+                    {leaderboard.slice(0, 10).map((entry, index) => (
+                      <li key={entry.profileId}>
+                        <span>{index + 1}. {entry.username}</span>
+                        <strong>{entry.score} wins</strong>
+                      </li>
+                    ))}
+                  </ol>
+                ) : <p className="arcade-note">No wins recorded yet.</p>}
               </div>
               <small id="arcade-room-code-hint">Seven characters, not case-sensitive.</small>
             </form>
@@ -189,7 +316,7 @@ export default function TicTacToeOnline({ onExit }) {
         <>
           <div className="arcade-room-invite">
             <div>
-              <span>YOUR INVITE CODE</span>
+              <span>{room.roomName} · {room.visibility === 'public' ? 'PUBLIC ROOM' : 'PRIVATE INVITE'}</span>
               <strong>{room.code}</strong>
             </div>
             <button type="button" className="arcade-quiet-button" onClick={copyInviteCode}>Copy code</button>
@@ -197,8 +324,8 @@ export default function TicTacToeOnline({ onExit }) {
           {copyMessage && <p className="arcade-note" aria-live="polite">{copyMessage}</p>}
           <p className="arcade-game-message" aria-live="polite">{status}</p>
           <div className="arcade-online-meta">
-            You are <strong>{room.mark}</strong>
-            {game && <span>Friend: {game.connected[room.mark === 'X' ? 'O' : 'X'] ? 'connected' : 'not connected'}</span>}
+            You are <strong>{room.mark} · {game?.names?.[room.mark] || user?.username}</strong>
+            {game && <span>{game.names?.[room.mark === 'X' ? 'O' : 'X'] || 'Opponent'}: {game.connected[room.mark === 'X' ? 'O' : 'X'] ? 'connected' : 'not connected'}</span>}
           </div>
           {game && (
             <div className="arcade-board" aria-label="Tic-tac-toe board">

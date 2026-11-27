@@ -4,10 +4,14 @@ import SnakeGame from './arcade/SnakeGame.jsx';
 import TetrisGame from './arcade/TetrisGame.jsx';
 import TicTacToe from './arcade/TicTacToe.jsx';
 import OnlineScoreRoom from './arcade/OnlineScoreRoom.jsx';
+import ArcadeProfilePanel from './arcade/ArcadeProfile.jsx';
+import { ArcadeProfileProvider } from './arcade/ArcadeProfileContext.js';
+import TerritoryOnline from './arcade/TerritoryOnline.jsx';
 import { createObstacleRow } from './arcade/runnerLogic.js';
 
 const SpaceShooter = lazy(() => import('./arcade/SpaceShooter.jsx'));
 const PulseRunner = lazy(() => import('./arcade/PulseRunner.jsx'));
+const VoxelShooter = lazy(() => import('./arcade/VoxelShooter.jsx'));
 
 const DEMO_PIN = '5643';
 const TERRITORY_SIZES = {
@@ -124,14 +128,20 @@ function advanceTerritoryGame(game, direction) {
   return { ...game, player, trail: [...game.trail, player] };
 }
 
-function createTerritoryBots(size, count) {
-  return Array.from({ length: count }, (_, index) => ({
-    id: index,
-    name: `Bot ${index + 1}`,
-    game: { ...createTerritoryGame(size), running: true, started: true },
-    direction: { x: 1, y: 0 },
-    turns: 0,
-  }));
+function createTerritoryBots(size, count, teamCount = 0) {
+  const teamSizes = Array.from({ length: teamCount }, (_, index) => (index === 0 ? 1 : 0));
+  return Array.from({ length: count }, (_, index) => {
+    const team = teamCount ? teamSizes.indexOf(Math.min(...teamSizes)) : null;
+    if (team !== null) teamSizes[team] += 1;
+    return {
+      id: index,
+      name: `Bot ${index + 1}`,
+      team,
+      game: { ...createTerritoryGame(size), running: true, started: true },
+      direction: { x: 1, y: 0 },
+      turns: 0,
+    };
+  });
 }
 
 function advanceTerritoryBot(bot) {
@@ -222,6 +232,7 @@ function TerritoryGame() {
   const [game, setGame] = useState(createTerritoryGame);
   const [mode, setMode] = useState('');
   const [botCount, setBotCount] = useState(3);
+  const [teamCount, setTeamCount] = useState(0);
   const [bots, setBots] = useState([]);
   const directionRef = useRef({ x: 1, y: 0 });
 
@@ -261,7 +272,7 @@ function TerritoryGame() {
     setBots((current) => {
       const lineup = mode === 'bots' && current.length === botCount
         ? current
-        : mode === 'bots' ? createTerritoryBots(game.size, botCount) : [];
+        : mode === 'bots' ? createTerritoryBots(game.size, botCount, teamCount) : [];
       return lineup.map((bot) => ({
         ...bot,
         game: { ...bot.game, running: true },
@@ -272,14 +283,14 @@ function TerritoryGame() {
   const resetGame = () => {
     directionRef.current = { x: 1, y: 0 };
     setGame(createTerritoryGame(game.size));
-    setBots(mode === 'bots' ? createTerritoryBots(game.size, botCount) : []);
+    setBots(mode === 'bots' ? createTerritoryBots(game.size, botCount, teamCount) : []);
   };
 
   const chooseSize = (event) => {
     const size = event.target.value;
     directionRef.current = { x: 1, y: 0 };
     setGame(createTerritoryGame(size));
-    setBots(mode === 'bots' ? createTerritoryBots(size, botCount) : []);
+    setBots(mode === 'bots' ? createTerritoryBots(size, botCount, teamCount) : []);
   };
 
   const territoryCount = game.board.flat().filter(Boolean).length;
@@ -307,9 +318,11 @@ function TerritoryGame() {
           <button type="button" className="arcade-mode-card" onClick={() => setMode('online')}>
             <span aria-hidden="true">🌐</span>
             <strong>Play online</strong>
-            <small>Invite friends and compare live scores.</small>
+            <small>Claim a shared map and cut rivals&apos; trails.</small>
           </button>
         </div>
+      ) : mode === 'online' ? (
+        <TerritoryOnline onBack={() => setMode('')} />
       ) : (
         <>
           <div className="arcade-territory-options">
@@ -327,7 +340,7 @@ function TerritoryGame() {
                   value={botCount}
                   onChange={(event) => {
                     setBotCount(Number(event.target.value));
-                    setBots(createTerritoryBots(game.size, Number(event.target.value)));
+                    setBots(createTerritoryBots(game.size, Number(event.target.value), teamCount));
                   }}
                   disabled={game.running}
                 >
@@ -335,18 +348,25 @@ function TerritoryGame() {
                     <option key={index + 1} value={index + 1}>{index + 1}</option>
                   ))}
                 </select>
+                <label htmlFor="territory-team-count">Match teams</label>
+                <select
+                  id="territory-team-count"
+                  value={teamCount}
+                  onChange={(event) => {
+                    const count = Number(event.target.value);
+                    setTeamCount(count);
+                    setBots(createTerritoryBots(game.size, botCount, count));
+                  }}
+                  disabled={game.running}
+                >
+                  <option value={0}>Free-for-all</option>
+                  {Array.from({ length: 9 }, (_, index) => (
+                    <option key={index + 2} value={index + 2}>{index + 2} teams</option>
+                  ))}
+                </select>
               </>
             )}
           </div>
-          {mode === 'online' && (
-            <OnlineScoreRoom
-              game="territory"
-              score={territoryCount}
-              progress={territoryCount / (game.width * game.height)}
-              finished={game.gameOver}
-              allowBots
-            />
-          )}
           <p className="arcade-game-message" aria-live="polite">
             {game.gameOver
               ? `Trail ended! ${territoryCount} cells claimed. Start a new run to try again.`
@@ -373,10 +393,23 @@ function TerritoryGame() {
           <p className="arcade-game-description">You move continuously. Steer with WASD or the arrow keys.</p>
           {mode === 'bots' && (
             <ol className="arcade-room-standings" aria-label="Territory Loop bot standings">
-              <li className="is-self"><span>You</span><strong>{territoryCount} cells</strong></li>
+              {teamCount > 0 && Array.from({ length: teamCount }, (_, team) => {
+                const teamScore = (team === 0 ? territoryCount : 0) + bots
+                  .filter((bot) => bot.team === team)
+                  .reduce((total, bot) => total + bot.game.board.flat().filter(Boolean).length, 0);
+                return (
+                  <li key={`team-${team}`}>
+                    <span>Team {team + 1}</span>
+                    <strong>{teamScore} cells</strong>
+                  </li>
+                );
+              })}
+              {teamCount === 0 && (
+                <li className="is-self"><span>You</span><strong>{territoryCount} cells</strong></li>
+              )}
               {bots.map((bot) => (
                 <li key={bot.id}>
-                  <span>{bot.name}</span>
+                  <span>{bot.name}{bot.team !== null ? ` · Team ${bot.team + 1}` : ''}</span>
                   <strong>{bot.game.board.flat().filter(Boolean).length} cells</strong>
                 </li>
               ))}
@@ -525,7 +558,7 @@ function EndlessRunner() {
   );
 }
 
-export default function Arcade() {
+function ArcadeContent() {
   const [pin, setPin] = useState('');
   const [unlocked, setUnlocked] = useState(false);
   const [pinError, setPinError] = useState('');
@@ -548,7 +581,7 @@ export default function Arcade() {
       <header className="arcade-header">
         <p className="arcade-eyebrow">AFTER HOURS · SIDE QUESTS</p>
         <h1>Pick a side quest<span>!</span></h1>
-        <p className="arcade-lede">Eight homemade distractions. One screen. Absolutely no productivity.</p>
+        <p className="arcade-lede">Nine homemade distractions. One screen. Absolutely no productivity.</p>
       </header>
 
       {!unlocked ? (
@@ -577,31 +610,41 @@ export default function Arcade() {
           </p>
         </section>
       ) : activeGame ? (
-        <section className="arcade-panel">
-          <button type="button" className="arcade-back-button" onClick={() => setActiveGame('')}>
-            ← All games
-          </button>
-          {activeGame === 'guess' && <GuessingGame />}
-          {activeGame === 'tic-tac-toe' && <TicTacToe />}
-          {activeGame === 'territory' && <TerritoryGame />}
-          {activeGame === 'runner' && <EndlessRunner />}
-          {activeGame === 'snake' && <SnakeGame />}
-          {activeGame === 'tetris' && <TetrisGame />}
-          {activeGame === 'space' && (
-            <Suspense fallback={<p className="arcade-note">Charging the shields…</p>}>
-              <SpaceShooter />
-            </Suspense>
-          )}
-          {activeGame === 'pulse-runner' && (
-            <Suspense fallback={<p className="arcade-note">Lining up the beat…</p>}>
-              <PulseRunner />
-            </Suspense>
-          )}
-        </section>
+        <>
+          <ArcadeProfilePanel />
+          <section className="arcade-panel">
+            <button type="button" className="arcade-back-button" onClick={() => setActiveGame('')}>
+              ← All games
+            </button>
+            {activeGame === 'guess' && <GuessingGame />}
+            {activeGame === 'tic-tac-toe' && <TicTacToe />}
+            {activeGame === 'territory' && <TerritoryGame />}
+            {activeGame === 'runner' && <EndlessRunner />}
+            {activeGame === 'snake' && <SnakeGame />}
+            {activeGame === 'tetris' && <TetrisGame />}
+            {activeGame === 'space' && (
+              <Suspense fallback={<p className="arcade-note">Charging the shields…</p>}>
+                <SpaceShooter />
+              </Suspense>
+            )}
+            {activeGame === 'pulse-runner' && (
+              <Suspense fallback={<p className="arcade-note">Lining up the beat…</p>}>
+                <PulseRunner />
+              </Suspense>
+            )}
+            {activeGame === 'voxel-shooter' && (
+              <Suspense fallback={<p className="arcade-note">Building the arena…</p>}>
+                <VoxelShooter />
+              </Suspense>
+            )}
+          </section>
+        </>
       ) : (
-        <section className="arcade-dashboard" aria-label="Game dashboard">
+        <>
+          <ArcadeProfilePanel />
+          <section className="arcade-dashboard" aria-label="Game dashboard">
           <p className="arcade-note">
-            Eight tiny worlds, made to waste a spare five minutes. Pick your poison.
+            Nine tiny worlds, made to waste a spare five minutes. Pick your poison.
           </p>
           <div className="arcade-game-grid">
             <article className="arcade-game-card">
@@ -652,9 +695,24 @@ export default function Arcade() {
               <p>Eight original levels. Jump, fly, flip gravity, and ride the beat.</p>
               <button type="button" className="arcade-button" onClick={() => setActiveGame('pulse-runner')}>Play</button>
             </article>
+            <article className="arcade-game-card">
+              <span className="arcade-game-icon" aria-hidden="true">🧊</span>
+              <h2>Blockout Arena</h2>
+              <p>A blocky online arena shooter. Build a squad or battle everyone.</p>
+              <button type="button" className="arcade-button" onClick={() => setActiveGame('voxel-shooter')}>Play</button>
+            </article>
           </div>
-        </section>
+          </section>
+        </>
       )}
     </main>
+  );
+}
+
+export default function Arcade() {
+  return (
+    <ArcadeProfileProvider>
+      <ArcadeContent />
+    </ArcadeProfileProvider>
   );
 }

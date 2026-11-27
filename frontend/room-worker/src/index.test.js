@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ArcadeGameRoom } from './index.js';
+import { ArcadeGameRoom, TicTacToeRoom } from './index.js';
 
 function createContext() {
   const values = new Map();
+  const sockets = [];
   return {
+    sockets,
     storage: {
       get: vi.fn(async (key) => values.get(key)),
       put: vi.fn(async (key, value) => values.set(key, value)),
@@ -11,7 +13,7 @@ function createContext() {
       delete: vi.fn(async (key) => values.delete(key)),
     },
     acceptWebSocket: vi.fn(),
-    getWebSockets: () => [],
+    getWebSockets: () => sockets,
   };
 }
 
@@ -24,6 +26,48 @@ function post(path, body) {
 }
 
 describe('ArcadeGameRoom', () => {
+  it('creates named public Tic-tac-toe rooms with profile names', async () => {
+    const ctx = createContext();
+    const directoryRequests = [];
+    const directory = {
+      fetch: vi.fn(async (request) => {
+        directoryRequests.push(await request.json());
+        return Response.json({ success: true });
+      }),
+    };
+    const env = {
+      ARCADE_DIRECTORY: {
+        idFromName: vi.fn(() => 'arcade-directory'),
+        get: vi.fn(() => directory),
+      },
+    };
+    const room = new TicTacToeRoom(ctx, env);
+    const created = await room.fetch(post('/create', {
+      code: 'ABCDEFG',
+      roomName: 'Lunch break',
+      visibility: 'public',
+      username: 'Alice',
+    }));
+    const createResult = await created.json();
+    const joined = await room.fetch(post('/join', { username: 'Bob' }));
+    const joinResult = await joined.json();
+
+    expect(createResult).toMatchObject({
+      mark: 'X',
+      roomName: 'Lunch break',
+      visibility: 'public',
+    });
+    expect(joinResult).toMatchObject({ mark: 'O', roomName: 'Lunch break' });
+    expect(directoryRequests).toHaveLength(2);
+    expect(directoryRequests[1]).toMatchObject({
+      code: 'ABCDEFG',
+      game: 'tictactoe',
+      owner: 'Alice',
+      playerCount: 2,
+      visibility: 'public',
+    });
+  });
+
   it('limits Territory Loop rooms to ten players and bots total', async () => {
     const ctx = createContext();
     const room = new ArcadeGameRoom(ctx);
@@ -37,6 +81,41 @@ describe('ArcadeGameRoom', () => {
     expect(joinResponse.status).toBe(409);
     expect(await joinResponse.json()).toMatchObject({ error: expect.stringContaining('10') });
     expect(created.token).toBeTruthy();
+  });
+
+  it('shares a large Territory map and lets players cut exposed trails', async () => {
+    const ctx = createContext();
+    const room = new ArcadeGameRoom(ctx);
+    const created = await room.fetch(post('/create', { game: 'territory', botCount: 1 }));
+    const { token } = await created.json();
+    const stored = await ctx.storage.get('room');
+    const [attacker, victim] = stored.players;
+    attacker.territoryX = 19;
+    attacker.territoryY = 20;
+    victim.territoryX = 22;
+    victim.territoryY = 20;
+    victim.territoryTrail = [{ x: 20, y: 20 }, { x: 21, y: 20 }];
+    await ctx.storage.put('room', stored);
+
+    const socket = {
+      readyState: 1,
+      deserializeAttachment: () => ({ token, territoryRevision: -1 }),
+      serializeAttachment: vi.fn(),
+      send: vi.fn(),
+    };
+    ctx.sockets.push(socket);
+    await room.webSocketMessage(socket, JSON.stringify({
+      type: 'territory-move',
+      direction: { x: 1, y: 0 },
+    }));
+
+    const updated = await ctx.storage.get('room');
+    expect(updated.territory).toMatchObject({ width: 100, height: 100 });
+    expect(updated.players[1].territoryTrail).toEqual([]);
+    expect(updated.territory.owners[20 * 100 + 20]).toBe(attacker.territoryIndex);
+    const state = JSON.parse(socket.send.mock.lastCall[0]);
+    expect(state.territory.owners).toHaveLength(10_000);
+    expect(state.players[0]).toMatchObject({ territoryX: 20, territoryY: 20 });
   });
 
   it('rejects unsupported games and invalid bot counts', async () => {
@@ -56,6 +135,159 @@ describe('ArcadeGameRoom', () => {
     const response = await room.fetch(post('/join', { game: 'tetris' }));
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ error: expect.stringContaining('different game') });
+  });
+
+  it('balances team joins and accepts valid team changes', async () => {
+    const ctx = createContext();
+    const room = new ArcadeGameRoom(ctx);
+    const created = await room.fetch(post('/create', {
+      game: 'snake',
+      mode: 'teams',
+      teamCount: 2,
+    }));
+    const host = await created.json();
+    const joined = await room.fetch(post('/join', { game: 'snake' }));
+    const secondPlayer = await joined.json();
+    const anotherJoin = await room.fetch(post('/join', { game: 'snake' }));
+    const thirdPlayer = await anotherJoin.json();
+
+    expect([host.team, secondPlayer.team, thirdPlayer.team]).toEqual([0, 1, 0]);
+
+    const socket = {
+      deserializeAttachment: () => ({ token: secondPlayer.token }),
+      send: vi.fn(),
+    };
+    await room.webSocketMessage(socket, JSON.stringify({ type: 'team', team: 0 }));
+    expect((await ctx.storage.get('room')).players[1].team).toBe(0);
+
+    await room.webSocketMessage(socket, JSON.stringify({ type: 'team', team: 2 }));
+    expect(socket.send).toHaveBeenCalledWith(expect.stringContaining('not valid'));
+    expect((await ctx.storage.get('room')).players[1].team).toBe(0);
+
+    const stored = await ctx.storage.get('room');
+    stored.players[0].score = 12;
+    stored.players[1].score = 4;
+    stored.players[2].score = 3;
+    await ctx.storage.put('room', stored);
+    const observer = {
+      readyState: 1,
+      deserializeAttachment: () => ({ token: host.token }),
+      send: vi.fn(),
+    };
+    ctx.sockets.push(observer);
+    await room.broadcast();
+    expect(JSON.parse(observer.send.mock.lastCall[0]).teamScores).toEqual([19, 0]);
+  });
+
+  it('requires a valid shooter match format and blocks shots through cover', async () => {
+    const invalidRoom = new ArcadeGameRoom(createContext());
+    const invalidResponse = await invalidRoom.fetch(post('/create', { game: 'voxel-shooter' }));
+    expect(invalidResponse.status).toBe(400);
+
+    const ctx = createContext();
+    const room = new ArcadeGameRoom(ctx);
+    const created = await room.fetch(post('/create', {
+      game: 'voxel-shooter',
+      mode: 'teams',
+      teamCount: 2,
+    }));
+    const host = await created.json();
+    const joined = await room.fetch(post('/join', { game: 'voxel-shooter' }));
+    await joined.json();
+    const teammateResponse = await room.fetch(post('/join', { game: 'voxel-shooter' }));
+    await teammateResponse.json();
+    const stored = await ctx.storage.get('room');
+    Object.assign(stored.players[0], { x: 0, z: 0, yaw: 0 });
+    Object.assign(stored.players[2], { x: 0, z: -5, team: 0, health: 100 });
+    await ctx.storage.put('room', stored);
+
+    const socket = {
+      deserializeAttachment: () => ({ token: host.token }),
+      send: vi.fn(),
+    };
+    await room.webSocketMessage(socket, JSON.stringify({ type: 'shoot' }));
+    expect((await ctx.storage.get('room')).players[2].health).toBe(100);
+
+    const shielded = await ctx.storage.get('room');
+    Object.assign(shielded.players[0], { lastShotAt: 0 });
+    Object.assign(shielded.players[2], { z: -12, team: 1 });
+    await ctx.storage.put('room', shielded);
+    await room.webSocketMessage(socket, JSON.stringify({ type: 'shoot' }));
+    expect((await ctx.storage.get('room')).players[2].health).toBe(100);
+  });
+
+  it('awards team eliminations, respawns the target, and ends at ten team kills', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    try {
+      const ctx = createContext();
+      const room = new ArcadeGameRoom(ctx);
+      const created = await room.fetch(post('/create', {
+        game: 'voxel-shooter',
+        mode: 'teams',
+        teamCount: 2,
+      }));
+      const host = await created.json();
+      const joined = await room.fetch(post('/join', { game: 'voxel-shooter' }));
+      const enemy = await joined.json();
+      const stored = await ctx.storage.get('room');
+      Object.assign(stored.players[0], { x: 0, z: 0, yaw: 0, kills: 9, score: 9 });
+      Object.assign(stored.players[1], { x: 0, z: -5, team: 1, health: 34 });
+      await ctx.storage.put('room', stored);
+
+      const socket = {
+        deserializeAttachment: () => ({ token: host.token }),
+        send: vi.fn(),
+      };
+      await room.webSocketMessage(socket, JSON.stringify({ type: 'shoot' }));
+
+      const updated = await ctx.storage.get('room');
+      expect(updated.players[0]).toMatchObject({ kills: 10, score: 10 });
+      expect(updated.players[1]).toMatchObject({ health: 0, alive: false, deaths: 1 });
+      expect(updated).toMatchObject({ finished: true, winner: { team: 0 } });
+
+      await room.webSocketMessage(socket, JSON.stringify({ type: 'team', team: 1 }));
+      expect(socket.send).toHaveBeenCalledWith(expect.stringContaining('not valid'));
+      expect((await ctx.storage.get('room')).players[1].health).toBe(0);
+      expect(enemy.team).toBe(1);
+
+      vi.setSystemTime(new Date('2026-01-01T00:00:01.301Z'));
+      await room.alarm();
+      expect((await ctx.storage.get('room')).players[1]).toMatchObject({
+        health: 100,
+        alive: true,
+        deaths: 1,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends a free-for-all when a player reaches ten eliminations', async () => {
+    const ctx = createContext();
+    const room = new ArcadeGameRoom(ctx);
+    const created = await room.fetch(post('/create', {
+      game: 'voxel-shooter',
+      mode: 'ffa',
+      teamCount: 0,
+    }));
+    const host = await created.json();
+    await room.fetch(post('/join', { game: 'voxel-shooter' }));
+    const stored = await ctx.storage.get('room');
+    Object.assign(stored.players[0], { x: 0, z: 0, yaw: 0, kills: 9, score: 9 });
+    Object.assign(stored.players[1], { x: 0, z: -5, health: 34 });
+    await ctx.storage.put('room', stored);
+
+    const socket = {
+      deserializeAttachment: () => ({ token: host.token }),
+      send: vi.fn(),
+    };
+    await room.webSocketMessage(socket, JSON.stringify({ type: 'shoot' }));
+
+    expect(await ctx.storage.get('room')).toMatchObject({
+      finished: true,
+      winner: { playerId: host.playerId },
+    });
   });
 
   it('accepts score reports only for a valid room participant', async () => {

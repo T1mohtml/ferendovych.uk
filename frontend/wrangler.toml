@@ -16,3 +16,8 @@ name = "ARCADE_ROOMS"
 class_name = "ArcadeGameRoom"
 script_name = "ferendovych-uk-game-rooms"
 
+[[durable_objects.bindings]]
+name = "ARCADE_DIRECTORY"
+class_name = "ArcadeDirectory"
+script_name = "ferendovych-uk-game-rooms"
+

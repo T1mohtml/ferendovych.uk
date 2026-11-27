@@ -1,6 +1,6 @@
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{7}$/;
-const ARCADE_GAMES = new Set(['territory', 'snake', 'tetris', 'space', 'runner', 'pulse']);
+const ARCADE_GAMES = new Set(['territory', 'snake', 'tetris', 'space', 'runner', 'pulse', 'voxel-shooter']);
 
 function jsonResponse(body, status = 200) {
   return Response.json(body, {
@@ -19,6 +19,27 @@ function getRoomStub(env, code, game) {
   return binding.get(binding.idFromName(code));
 }
 
+async function getProfile(request, env) {
+  if (!env.ARCADE_DIRECTORY) {
+    return { error: jsonResponse({ error: 'The arcade profile service is not configured.' }, 503) };
+  }
+  const cookie = request.headers.get('Cookie') || '';
+  const session = cookie.match(/(?:^|;\s*)arcade_session=([0-9a-f-]{36})(?:;|$)/i)?.[1];
+  if (!session) return { error: jsonResponse({ error: 'Choose a nickname or sign in before playing online.' }, 401) };
+
+  const directory = env.ARCADE_DIRECTORY.get(
+    env.ARCADE_DIRECTORY.idFromName('arcade-directory'),
+  );
+  const response = await directory.fetch(new Request('https://directory/resolve', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionToken: session }),
+  }));
+  const result = await response.json();
+  if (!response.ok) return { error: jsonResponse(result, response.status) };
+  return { profile: result.user };
+}
+
 export async function onRequestPost({ request, env }) {
   let body;
   try {
@@ -33,14 +54,38 @@ export async function onRequestPost({ request, env }) {
   }
 
   if (body?.action === 'create') {
+    const { error, profile } = await getProfile(request, env);
+    if (error) return error;
+    const roomName = typeof body.roomName === 'string' ? body.roomName.trim() : '';
+    const visibility = body.visibility || 'public';
+    if (roomName.length < 2 || roomName.length > 32) {
+      return jsonResponse({ error: 'Room names must be between 2 and 32 characters.' }, 400);
+    }
+    if (!['public', 'private'].includes(visibility)) {
+      return jsonResponse({ error: 'Choose a public or private room.' }, 400);
+    }
+
+    body.username = profile.username;
+    body.profileId = profile.id;
+    body.roomName = roomName;
+    body.visibility = visibility;
+
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const code = generateRoomCode();
-      const roomBody = game === 'tictactoe'
-        ? undefined
-        : JSON.stringify({ game, botCount: body.botCount });
+      const roomBody = JSON.stringify({
+          game,
+          botCount: body.botCount,
+          mode: body.mode,
+          teamCount: body.teamCount,
+          code,
+          roomName: body.roomName,
+          visibility: body.visibility,
+          username: body.username,
+          profileId: body.profileId,
+        });
       const roomResponse = await getRoomStub(env, code, game).fetch(new Request('https://room/create', {
         method: 'POST',
-        headers: roomBody ? { 'Content-Type': 'application/json' } : undefined,
+        headers: { 'Content-Type': 'application/json' },
         body: roomBody,
       }));
       if (roomResponse.status === 409) continue;
@@ -54,6 +99,9 @@ export async function onRequestPost({ request, env }) {
   }
 
   if (body?.action === 'join') {
+    const result = await getProfile(request, env);
+    if (result.error) return result.error;
+    const profile = result.profile;
     const code = typeof body.code === 'string' ? body.code.trim().toUpperCase() : '';
     if (!ROOM_CODE_PATTERN.test(code)) {
       return jsonResponse({ error: 'Enter the seven-character invite code.' }, 400);
@@ -62,7 +110,11 @@ export async function onRequestPost({ request, env }) {
     const roomResponse = await getRoomStub(env, code, game).fetch(new Request('https://room/join', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ game }),
+      body: JSON.stringify({
+        game,
+        username: profile?.username,
+        profileId: profile?.id,
+      }),
     }));
     const room = await roomResponse.json();
     return jsonResponse({ ...room, code }, roomResponse.status);

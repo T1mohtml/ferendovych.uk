@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useArcadeProfile } from './ArcadeProfileContext.js';
 
 function getErrorMessage(error) {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
@@ -13,14 +14,22 @@ export default function OnlineScoreRoom({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [roomCode, setRoomCode] = useState('');
+  const [roomName, setRoomName] = useState('');
+  const [visibility, setVisibility] = useState('public');
   const [room, setRoom] = useState(null);
   const [snapshot, setSnapshot] = useState(null);
+  const [publicRooms, setPublicRooms] = useState([]);
+  const [leaderboard, setLeaderboard] = useState([]);
   const [botCount, setBotCount] = useState(2);
+  const [teamMode, setTeamMode] = useState(false);
+  const [teamCount, setTeamCount] = useState(2);
   const [error, setError] = useState('');
   const [copyMessage, setCopyMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const socketRef = useRef(null);
   const scoreRef = useRef({ score, progress, finished });
+  const submittedRef = useRef(false);
+  const { user } = useArcadeProfile();
 
   scoreRef.current = { score, progress, finished };
 
@@ -84,6 +93,52 @@ export default function OnlineScoreRoom({
     }
   }, [finished, progress, room, score]);
 
+  useEffect(() => {
+    if (!expanded || room) return undefined;
+    let active = true;
+    const loadDirectory = () => {
+      Promise.all([
+        fetch(`/api/rooms?game=${encodeURIComponent(game)}`).then((response) => response.json()),
+        fetch(`/api/leaderboard?game=${encodeURIComponent(game)}`).then((response) => response.json()),
+      ])
+        .then(([roomResult, leaderboardResult]) => {
+          if (!active) return;
+          if (roomResult.error) throw new Error(roomResult.error);
+          if (leaderboardResult.error) throw new Error(leaderboardResult.error);
+          setPublicRooms(roomResult.rooms || []);
+          setLeaderboard(leaderboardResult.entries || []);
+        })
+        .catch((requestError) => {
+          if (active) setError(getErrorMessage(requestError));
+        });
+    };
+    loadDirectory();
+    const refresh = window.setInterval(loadDirectory, 15_000);
+    return () => {
+      active = false;
+      window.clearInterval(refresh);
+    };
+  }, [expanded, game, room]);
+
+  useEffect(() => {
+    if (!finished) {
+      submittedRef.current = false;
+      return;
+    }
+    if (!user || submittedRef.current) return;
+    submittedRef.current = true;
+    fetch('/api/score', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ game, score }),
+    })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not save your score.');
+      })
+      .catch((requestError) => setError(getErrorMessage(requestError)));
+  }, [finished, game, score, user]);
+
   const requestRoom = async (action, code = '') => {
     setBusy(true);
     setError('');
@@ -96,7 +151,11 @@ export default function OnlineScoreRoom({
           action,
           game,
           code,
+          roomName,
+          visibility,
           botCount: action === 'create' && allowBots ? botCount : 0,
+          mode: action === 'create' && teamMode ? 'teams' : 'ffa',
+          teamCount: action === 'create' && teamMode ? teamCount : 0,
         }),
       });
       const result = await response.json();
@@ -107,6 +166,11 @@ export default function OnlineScoreRoom({
         token: result.token,
         playerId: result.playerId,
         game: result.game,
+        roomName: result.roomName,
+        visibility: result.visibility,
+        mode: result.mode || 'ffa',
+        teamCount: result.teamCount || 0,
+        team: result.team ?? null,
       };
       setRoom(playerRoom);
       setSnapshot(null);
@@ -143,6 +207,15 @@ export default function OnlineScoreRoom({
     connectToRoom(room);
   };
 
+  const chooseTeam = (team) => {
+    const socket = socketRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      setError('Reconnect before changing teams.');
+      return;
+    }
+    socket.send(JSON.stringify({ type: 'team', team }));
+  };
+
   const players = [...(snapshot?.players || [])].sort(
     (first, second) => second.score - first.score || second.progress - first.progress,
   );
@@ -156,16 +229,64 @@ export default function OnlineScoreRoom({
         aria-expanded={expanded}
         onClick={() => setExpanded((current) => !current)}
       >
-        {room ? `Live room · ${room.code}` : 'Play online with friends'}
+        {room ? `${room.roomName || 'Live room'} · ${room.code}` : 'Play online with friends'}
       </button>
       {expanded && (
         <div className="arcade-online-room-panel">
           {!room ? (
             <>
               <p className="arcade-game-description">
-                Compare live scores. Everyone plays on their own device.
+                Choose free-for-all or teams, then compare live scores. Everyone plays on their own device.
                 {allowBots ? ' Rooms support up to 10 players and bots combined.' : ''}
               </p>
+              <label className="arcade-room-bots" htmlFor={`${game}-room-name`}>
+                Room name
+                <input
+                  id={`${game}-room-name`}
+                  value={roomName}
+                  onChange={(event) => setRoomName(event.target.value)}
+                  minLength={2}
+                  maxLength={32}
+                  placeholder={`${game} room`}
+                  required
+                />
+              </label>
+              <label className="arcade-room-bots" htmlFor={`${game}-room-visibility`}>
+                Room visibility
+                <select
+                  id={`${game}-room-visibility`}
+                  value={visibility}
+                  onChange={(event) => setVisibility(event.target.value)}
+                >
+                  <option value="public">Public — listed for anyone to join</option>
+                  <option value="private">Private — invite code only</option>
+                </select>
+              </label>
+              <label className="arcade-room-bots" htmlFor={`${game}-room-format`}>
+                Match format
+                <select
+                  id={`${game}-room-format`}
+                  value={teamMode ? 'teams' : 'ffa'}
+                  onChange={(event) => setTeamMode(event.target.value === 'teams')}
+                >
+                  <option value="ffa">Free-for-all</option>
+                  <option value="teams">Teams</option>
+                </select>
+              </label>
+              {teamMode && (
+                <label className="arcade-room-bots" htmlFor={`${game}-room-team-count`}>
+                  Number of teams
+                  <select
+                    id={`${game}-room-team-count`}
+                    value={teamCount}
+                    onChange={(event) => setTeamCount(Number(event.target.value))}
+                  >
+                    {Array.from({ length: 9 }, (_, index) => (
+                      <option key={index + 2} value={index + 2}>{index + 2}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {allowBots && (
                 <label className="arcade-room-bots" htmlFor={`${game}-room-bots`}>
                   Add bots
@@ -185,7 +306,7 @@ export default function OnlineScoreRoom({
                   type="button"
                   className="arcade-button"
                   onClick={() => requestRoom('create')}
-                  disabled={busy}
+                  disabled={busy || !user || roomName.trim().length < 2}
                 >
                   {busy ? 'Opening room…' : 'Create invite room'}
                 </button>
@@ -210,19 +331,60 @@ export default function OnlineScoreRoom({
                     <button
                       type="submit"
                       className="arcade-button"
-                      disabled={busy || roomCode.length !== 7}
+                      disabled={busy || !user || roomCode.length !== 7}
                     >
                       Join room
                     </button>
                   </div>
                 </form>
               </div>
+              {!user && <p className="arcade-note">Choose a player name above before joining online.</p>}
+              <div className="arcade-directory-section">
+                <h3>Public rooms</h3>
+                {publicRooms.length ? (
+                  <ul className="arcade-directory-list">
+                    {publicRooms.map((publicRoom) => (
+                      <li key={publicRoom.code}>
+                        <div>
+                          <strong>{publicRoom.name}</strong>
+                          <span>{publicRoom.owner} · {publicRoom.onlineCount ?? publicRoom.playerCount}/{publicRoom.maxPlayers} online · {publicRoom.mode === 'teams' ? `${publicRoom.teamCount} teams` : 'Free-for-all'}</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="arcade-button"
+                          onClick={() => requestRoom('join', publicRoom.code)}
+                          disabled={busy || !user || publicRoom.playerCount >= publicRoom.maxPlayers}
+                        >
+                          Join
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="arcade-note">No public rooms yet. Create one and it will appear here.</p>
+                )}
+              </div>
+              <div className="arcade-directory-section">
+                <h3>All-time leaderboard</h3>
+                {leaderboard.length ? (
+                  <ol className="arcade-room-standings">
+                    {leaderboard.slice(0, 10).map((entry, index) => (
+                      <li key={entry.profileId}>
+                        <span>{index + 1}. {entry.username}</span>
+                        <strong>{entry.score.toLocaleString()}</strong>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="arcade-note">No scores posted yet. Finish a run to set the first record.</p>
+                )}
+              </div>
             </>
           ) : (
             <>
               <div className="arcade-room-invite">
                 <div>
-                  <span>YOUR INVITE CODE</span>
+                  <span>{room.roomName} · {room.visibility === 'public' ? 'PUBLIC ROOM' : 'PRIVATE INVITE'}</span>
                   <strong>{room.code}</strong>
                 </div>
                 <button type="button" className="arcade-quiet-button" onClick={copyInviteCode}>
@@ -235,11 +397,34 @@ export default function OnlineScoreRoom({
                   ? `${players.filter((player) => player.connected).length} connected · ${players.length} in room`
                   : 'Connecting to the room…'}
               </p>
+              {room.mode === 'teams' && (
+                <>
+                  <label className="arcade-room-bots" htmlFor={`${game}-my-team`}>
+                    Your team
+                    <select
+                      id={`${game}-my-team`}
+                      value={myPlayer?.team ?? room.team ?? 0}
+                      onChange={(event) => chooseTeam(Number(event.target.value))}
+                      disabled={!myPlayer?.connected}
+                    >
+                      {Array.from({ length: room.teamCount }, (_, team) => (
+                        <option key={team} value={team}>Team {team + 1}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <ol className="arcade-room-standings" aria-label="Team scores">
+                    {(snapshot?.teamScores || Array(room.teamCount).fill(0)).map((teamScore, team) => (
+                      <li key={team}><span>Team {team + 1}</span><strong>{Math.floor(teamScore).toLocaleString()}</strong></li>
+                    ))}
+                  </ol>
+                </>
+              )}
               <ol className="arcade-room-standings" aria-label="Live standings">
                 {players.map((player) => (
                   <li key={player.id} className={player.id === room.playerId ? 'is-self' : ''}>
                     <span>
                       {player.name}{player.bot ? ' · bot' : player.id === room.playerId ? ' · you' : ''}
+                      {player.team !== null ? ` · Team ${player.team + 1}` : ''}
                       {!player.connected && !player.bot ? ' · disconnected' : ''}
                     </span>
                     <strong>{Math.floor(player.score).toLocaleString()}</strong>

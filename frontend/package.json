@@ -8,7 +8,7 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "pages:dev": "npm run build && npx wrangler pages dev dist --do TICTACTOE_ROOMS=TicTacToeRoom@ferendovych-uk-game-rooms --do ARCADE_ROOMS=ArcadeGameRoom@ferendovych-uk-game-rooms --compatibility-date=2026-11-27",
+    "pages:dev": "npm run build && npx wrangler pages dev dist --do TICTACTOE_ROOMS=TicTacToeRoom@ferendovych-uk-game-rooms --do ARCADE_ROOMS=ArcadeGameRoom@ferendovych-uk-game-rooms --do ARCADE_DIRECTORY=ArcadeDirectory@ferendovych-uk-game-rooms --compatibility-date=2026-11-27",
     "rooms:dev": "npx wrangler dev --config room-worker/wrangler.toml",
     "rooms:deploy": "npx wrangler deploy --config room-worker/wrangler.toml"
   },
@@ -17,7 +17,8 @@
     "framer-motion": "^12.23.22",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
-    "react-router-dom": "^7.9.3"
+    "react-router-dom": "^7.9.3",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.36.0",

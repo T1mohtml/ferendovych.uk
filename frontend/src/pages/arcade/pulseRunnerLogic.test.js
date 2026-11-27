@@ -50,12 +50,26 @@ describe('Vector Rush movement', () => {
   it('jumps from the floor and advances at the level speed', () => {
     const state = createRunnerState(PULSE_LEVELS[0]);
     const startY = state.y;
+    const startX = state.worldX;
 
     advanceRunner(state, { held: true, jumpPressed: true }, 1 / 60);
 
     expect(state.y).toBeLessThan(startY);
     expect(state.y).toBeGreaterThanOrEqual(0);
-    expect(state.worldX).toBeGreaterThan(0);
+    expect(state.worldX).toBeGreaterThan(startX);
+  });
+
+  it('gives the warm-up level a forgiving runway before its first obstacle', () => {
+    const state = createRunnerState(PULSE_LEVELS[0]);
+    const input = { held: false, jumpPressed: false };
+
+    for (let frame = 0; frame < 20; frame += 1) {
+      expect(advanceRunner(state, input, 0.05)).toBeNull();
+    }
+
+    expect(state.level.speed).toBeLessThan(200);
+    expect(state.worldX).toBeLessThan(20);
+    expect(state.dead).toBe(false);
   });
 
   it('switches forms when crossing a portal', () => {

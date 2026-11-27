@@ -17,11 +17,15 @@ If you are developing a production application, we recommend using TypeScript wi
 
 ## Online arcade rooms
 
-Tic-tac-toe keeps its turn-based rooms. Territory Loop, Snake, Tetris, Star Scrapper, Endless Lane Dodge, and Vector Rush also support invite-code score rooms that sync live standings; players run their own game locally. Territory Loop offers solo, bot-race, and online modes, with up to ten players and bots combined.
+Players can use a guest nickname saved on the current browser or create an account with a username and password. No email is collected, and account password recovery is not available. Public rooms are listed in the arcade; private rooms can only be joined with their invite code. Rooms have names, and each game has an all-time leaderboard. Score submissions come from browser games and are not cheat-proof.
+
+Tic-tac-toe has live turn-based rooms. Snake, Tetris, Star Scrapper, Endless Lane Dodge, and Vector Rush support invite-code score rooms that sync live standings while each player runs their own game locally. These games support free-for-all or 2–10 configurable teams, with a ten-participant cap. Territory Loop offers solo and bot modes plus a shared 100×100 online map where players claim territory and can cut rivals' exposed trails; its online rooms also support teams and up to ten players and bots combined.
+
+Blockout Arena is an original online voxel-style shooter with first- and third-person views, public or private named rooms, free-for-all or 2–10 teams, and a ten-player room limit. Desktop controls use WASD, mouse-look, and click/Space to fire; touch devices have a movement pad, drag-to-look, and a fire button. It uses procedural geometry and does not include third-party game assets.
 
 For local development, open two terminals in `frontend`:
 
 1. Run `npm run rooms:dev` to start the local room worker.
 2. Run `npm run pages:dev` to build the frontend and start Pages Functions locally.
 
-Deploy Worker changes from `frontend` with `npm run rooms:deploy`, using the same Cloudflare account as the Pages project. In an interactive terminal, authenticate with `npx wrangler login`. Non-interactive environments (including CI or an agent shell) require a `CLOUDFLARE_API_TOKEN` environment variable with permission to deploy Workers; provide it through a secure environment setting, never by committing or sharing the token. The Worker has a Durable Object migration for the arcade rooms, so deploy it before retrying the Pages deployment. The Pages bindings are configured in `wrangler.toml`; Pages does not deploy the room Worker itself.
+Deploy Worker changes from `frontend` with `npm run rooms:deploy`, using the same Cloudflare account as the Pages project. In an interactive terminal, authenticate with `npx wrangler login`. Non-interactive environments (including CI or an agent shell) require a `CLOUDFLARE_API_TOKEN` environment variable with permission to deploy Workers; provide it through a secure environment setting, never by committing or sharing the token. The Worker includes Durable Object migrations for rooms and the profile/directory store; deploy it before retrying the Pages deployment. The Pages bindings are configured in `wrangler.toml`; Pages does not deploy the room Worker itself.

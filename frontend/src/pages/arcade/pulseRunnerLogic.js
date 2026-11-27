@@ -20,7 +20,7 @@ const section = (mode, hazards, length = 1000) => ({ mode, hazards, length });
 const spike = (x, count = 1, side = 'floor') => ({ type: 'spike', x, count, side });
 const block = (x, y, width = 42, height = 58) => ({ type: 'block', x, y, width, height });
 const orb = (x, y, radius = 19) => ({ type: 'orb', x, y, radius });
-const gate = (x, gapTop, gapHeight = 112) => ({ type: 'gate', x, gapTop, gapHeight });
+const gate = (x, gapTop, gapHeight = 136) => ({ type: 'gate', x, gapTop, gapHeight });
 
 export const PULSE_LEVELS = [
   {
@@ -159,14 +159,14 @@ export function prepareLevel(level) {
     sections,
     hazards: sections.flatMap((part) => part.hazards),
     length: start,
-    speed: level.speed || 240 + level.rating * 10,
+    speed: level.speed || 180 + level.rating * 8,
   };
 }
 
 export function createRunnerState(level) {
   const prepared = level.sections?.[0]?.start !== undefined ? level : prepareLevel(level);
   return {
-    worldX: 0,
+    worldX: -180,
     y: GROUND_Y - PLAYER_SIZE,
     velocityY: 0,
     gravityDirection: 1,

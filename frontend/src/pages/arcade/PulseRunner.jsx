@@ -313,7 +313,10 @@ export default function PulseRunner() {
       previousTime = time;
       const result = advanceRunner(state, inputRef.current, elapsed);
       drawScene(context, state, time);
-      const currentLevelProgress = Math.min(1, state.worldX / (state.level.length - PLAYER_SCREEN_X));
+      const currentLevelProgress = Math.max(
+        0,
+        Math.min(1, state.worldX / (state.level.length - PLAYER_SCREEN_X)),
+      );
 
       if (state.sectionIndex !== lastSection) {
         lastSection = state.sectionIndex;
