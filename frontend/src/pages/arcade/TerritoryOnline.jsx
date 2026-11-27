@@ -12,6 +12,10 @@ const DIRECTIONS = {
   d: { x: 1, y: 0 },
 };
 const TERRITORY_COLORS = ['#7df0c2', '#ff7890', '#7db6ff', '#ffd166', '#d79aff', '#ff9f5a', '#61e5e8', '#c4e86b', '#f28bd1', '#a8a6ff'];
+const TERRITORY_MAP_SIZES = {
+  standard: { label: 'Standard', width: 100, height: 100 },
+  gigantic: { label: 'Gigantic', width: 300, height: 300 },
+};
 
 function getErrorMessage(error) {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
@@ -27,6 +31,7 @@ export default function TerritoryOnline({ onBack }) {
   const [roomName, setRoomName] = useState('');
   const [visibility, setVisibility] = useState('public');
   const [mode, setMode] = useState('ffa');
+  const [mapSize, setMapSize] = useState('standard');
   const [teamCount, setTeamCount] = useState(2);
   const [botCount, setBotCount] = useState(2);
   const [room, setRoom] = useState(null);
@@ -152,6 +157,13 @@ export default function TerritoryOnline({ onBack }) {
     if (!canvas || !map || !ownersRef.current) return undefined;
     const context = canvas.getContext('2d');
     if (!context) return undefined;
+    const worldCanvas = document.createElement('canvas');
+    worldCanvas.width = map.width;
+    worldCanvas.height = map.height;
+    const worldContext = worldCanvas.getContext('2d');
+    if (!worldContext) return undefined;
+    const worldImage = worldContext.createImageData(map.width, map.height);
+    const background = [17, 29, 26];
     const draw = () => {
       const bounds = canvas.getBoundingClientRect();
       const ratio = window.devicePixelRatio || 1;
@@ -163,24 +175,31 @@ export default function TerritoryOnline({ onBack }) {
       const cell = Math.min(bounds.width / map.width, bounds.height / map.height) * zoom;
       const left = (bounds.width - map.width * cell) / 2 + pan.x;
       const top = (bounds.height - map.height * cell) / 2 + pan.y;
-      context.fillStyle = '#111d1a';
-      context.fillRect(left, top, map.width * cell, map.height * cell);
       const players = snapshot.players;
       const owners = ownersRef.current;
+      const palette = players.map((player, index) => {
+        const color = territoryColor(player, index);
+        const value = Number.parseInt(color.slice(1), 16);
+        return [
+          (value >> 16) & 255,
+          (value >> 8) & 255,
+          value & 255,
+        ];
+      });
       for (let index = 0; index < owners.length; index += 1) {
         const owner = owners[index];
-        if (owner < 0) continue;
-        const player = players[owner];
-        context.globalAlpha = 0.64;
-        context.fillStyle = territoryColor(player, owner);
-        context.fillRect(
-          left + (index % map.width) * cell,
-          top + Math.floor(index / map.width) * cell,
-          cell + 0.3,
-          cell + 0.3,
-        );
+        const color = owner < 0 ? background : palette[owner] || background;
+        const blend = owner < 0 ? 1 : 0.64;
+        const offset = index * 4;
+        worldImage.data[offset] = Math.round(background[0] + (color[0] - background[0]) * blend);
+        worldImage.data[offset + 1] = Math.round(background[1] + (color[1] - background[1]) * blend);
+        worldImage.data[offset + 2] = Math.round(background[2] + (color[2] - background[2]) * blend);
+        worldImage.data[offset + 3] = 255;
       }
-      context.globalAlpha = 1;
+      worldContext.putImageData(worldImage, 0, 0);
+      context.imageSmoothingEnabled = false;
+      context.drawImage(worldCanvas, left, top, map.width * cell, map.height * cell);
+      context.imageSmoothingEnabled = true;
       players.forEach((player, index) => {
         const color = territoryColor(player, index);
         for (const trail of player.territoryTrail || []) {
@@ -189,17 +208,27 @@ export default function TerritoryOnline({ onBack }) {
           context.fillRect(left + trail.x * cell, top + trail.y * cell, cell, cell);
         }
         if (!Number.isInteger(player.territoryX)) return;
-        context.globalAlpha = 1;
+        const playerX = left + (player.territoryX + 0.5) * cell;
+        const playerY = top + (player.territoryY + 0.5) * cell;
+        const radius = Math.max(4.5, Math.min(8, cell * 0.8));
+        context.beginPath();
+        context.fillStyle = '#07100f';
+        context.arc(playerX, playerY, radius + 2, 0, Math.PI * 2);
+        context.fill();
         context.beginPath();
         context.fillStyle = color;
-        context.arc(
-          left + (player.territoryX + 0.5) * cell,
-          top + (player.territoryY + 0.5) * cell,
-          Math.max(2.5, cell * 0.7),
-          0,
-          Math.PI * 2,
-        );
+        context.strokeStyle = '#fff';
+        context.lineWidth = 1.5;
+        context.arc(playerX, playerY, radius, 0, Math.PI * 2);
         context.fill();
+        context.stroke();
+        if (cell >= 2.5 && zoom >= 1.2) {
+          context.fillStyle = '#07100f';
+          context.font = 'bold 9px sans-serif';
+          context.textAlign = 'center';
+          context.textBaseline = 'middle';
+          context.fillText(String(index + 1), playerX, playerY);
+        }
       });
     };
     draw();
@@ -222,6 +251,7 @@ export default function TerritoryOnline({ onBack }) {
           botCount: action === 'create' ? botCount : 0,
           mode,
           teamCount: mode === 'teams' ? teamCount : 0,
+          mapSize,
           roomName,
           visibility,
         }),
@@ -299,9 +329,9 @@ export default function TerritoryOnline({ onBack }) {
   if (!room) {
     return (
       <section className="arcade-online-room-panel arcade-territory-online" aria-label="Territory Loop online rooms">
-        <h3>Territory Loop · 100 × 100 online map</h3>
+        <h3>Territory Loop · choose an online map</h3>
         <p className="arcade-game-description">
-          Claim space, close loops, and cut rivals&apos; exposed trails. You can attack opponents anywhere on the shared map.
+          Claim space, close loops through rival land, and cut exposed trails. Teammates&apos; territory stays protected.
         </p>
         <div className="arcade-territory-options">
           <label htmlFor="territory-online-room-name">Room name</label>
@@ -326,6 +356,18 @@ export default function TerritoryOnline({ onBack }) {
           <select id="territory-online-mode" value={mode} onChange={(event) => setMode(event.target.value)}>
             <option value="ffa">Free-for-all</option>
             <option value="teams">Teams</option>
+          </select>
+          <label htmlFor="territory-online-map-size">Map size for new rooms</label>
+          <select
+            id="territory-online-map-size"
+            value={mapSize}
+            onChange={(event) => setMapSize(event.target.value)}
+          >
+            {Object.entries(TERRITORY_MAP_SIZES).map(([size, option]) => (
+              <option key={size} value={size}>
+                {option.label} · {option.width} × {option.height}
+              </option>
+            ))}
           </select>
           {mode === 'teams' && (
             <>
@@ -430,6 +472,9 @@ export default function TerritoryOnline({ onBack }) {
 
   return (
     <section className="arcade-territory-online" aria-label="Shared Territory Loop match">
+      <h3>
+        Territory Loop · {snapshot?.territory?.width ?? '…'} × {snapshot?.territory?.height ?? '…'}
+      </h3>
       <div className="arcade-room-invite">
         <div>
           <span>{room.roomName} · {room.visibility === 'public' ? 'PUBLIC ROOM' : 'PRIVATE INVITE'}</span>
@@ -493,7 +538,7 @@ export default function TerritoryOnline({ onBack }) {
           <button type="button" onClick={() => setDirection({ x: 1, y: 0 })}>→</button>
         </div>
       </div>
-      <p className="arcade-note">Move with WASD/arrow keys or the pad. Drag to pan and scroll to zoom. Cut an exposed trail to attack.</p>
+      <p className="arcade-note">Move with WASD/arrow keys or the pad. Drag to pan and scroll to zoom. Close a loop through rival land to claim it, or cut an exposed trail to attack.</p>
       {room.mode === 'teams' && (
         <label className="arcade-room-bots" htmlFor="territory-online-team">
           Your team
@@ -511,7 +556,15 @@ export default function TerritoryOnline({ onBack }) {
       <ol className="arcade-room-standings" aria-label="Territory Loop standings">
         {standings.map((player) => (
           <li key={player.id} className={player.id === room.playerId ? 'is-self' : ''}>
-            <span>
+            <span
+              className="arcade-territory-player-label"
+              style={{
+                '--territory-player-color': territoryColor(
+                  player,
+                  snapshot.players.indexOf(player),
+                ),
+              }}
+            >
               {player.name}{player.bot ? ' · bot' : player.id === room.playerId ? ' · you' : ''}
               {player.team !== null ? ` · Team ${player.team + 1}` : ''}
               {!player.connected && !player.bot ? ' · disconnected' : ''}

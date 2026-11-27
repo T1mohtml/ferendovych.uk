@@ -293,6 +293,16 @@ function TerritoryGame() {
     setBots(mode === 'bots' ? createTerritoryBots(size, botCount, teamCount) : []);
   };
 
+  const setDirection = (direction) => {
+    const current = directionRef.current;
+    if (
+      game.trail.length > 0
+      && direction.x === -current.x
+      && direction.y === -current.y
+    ) return;
+    directionRef.current = direction;
+  };
+
   const territoryCount = game.board.flat().filter(Boolean).length;
   const trailCells = new Set(game.trail.map(({ x, y }) => `${x},${y}`));
 
@@ -391,6 +401,12 @@ function TerritoryGame() {
             }))}
           </div>
           <p className="arcade-game-description">You move continuously. Steer with WASD or the arrow keys.</p>
+          <div className="arcade-territory-pad" aria-label="Territory movement controls">
+            <button type="button" aria-label="Move up" onClick={() => setDirection({ x: 0, y: -1 })} disabled={!game.running}>↑</button>
+            <button type="button" aria-label="Move left" onClick={() => setDirection({ x: -1, y: 0 })} disabled={!game.running}>←</button>
+            <button type="button" aria-label="Move down" onClick={() => setDirection({ x: 0, y: 1 })} disabled={!game.running}>↓</button>
+            <button type="button" aria-label="Move right" onClick={() => setDirection({ x: 1, y: 0 })} disabled={!game.running}>→</button>
+          </div>
           {mode === 'bots' && (
             <ol className="arcade-room-standings" aria-label="Territory Loop bot standings">
               {teamCount > 0 && Array.from({ length: teamCount }, (_, team) => {

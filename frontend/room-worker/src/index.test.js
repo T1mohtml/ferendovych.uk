@@ -116,6 +116,126 @@ describe('ArcadeGameRoom', () => {
     const state = JSON.parse(socket.send.mock.lastCall[0]);
     expect(state.territory.owners).toHaveLength(10_000);
     expect(state.players[0]).toMatchObject({ territoryX: 20, territoryY: 20 });
+    expect(state.players[1]).toHaveProperty('territoryX');
+    expect(state.players[1]).toHaveProperty('territoryY');
+  });
+
+  it('creates a gigantic Territory map and scales player spawns', async () => {
+    const ctx = createContext();
+    const room = new ArcadeGameRoom(ctx);
+    const response = await room.fetch(post('/create', {
+      game: 'territory',
+      botCount: 1,
+      mapSize: 'gigantic',
+    }));
+    const created = await response.json();
+    const stored = await ctx.storage.get('room');
+
+    expect(response.status).toBe(201);
+    expect(created.mapSize).toBe('gigantic');
+    expect(stored.territory).toMatchObject({ width: 300, height: 300 });
+    expect(stored.territory.owners).toHaveLength(90_000);
+    expect(stored.players[0]).toMatchObject({ territoryX: 30, territoryY: 30 });
+    expect(stored.players[1]).toMatchObject({ territoryX: 269, territoryY: 269 });
+  });
+
+  it('lets a completed loop take enclosed enemy territory', async () => {
+    const ctx = createContext();
+    const room = new ArcadeGameRoom(ctx);
+    const createdResponse = await room.fetch(post('/create', { game: 'territory', botCount: 1 }));
+    const { token } = await createdResponse.json();
+    const stored = await ctx.storage.get('room');
+    const [attacker, victim] = stored.players;
+
+    for (let y = 19; y <= 22; y += 1) {
+      for (let x = 19; x <= 22; x += 1) {
+        if (x === 19 || x === 22 || y === 19 || y === 22) {
+          stored.territory.owners[y * 100 + x] = attacker.territoryIndex;
+        }
+      }
+    }
+    for (let y = 20; y <= 21; y += 1) {
+      for (let x = 20; x <= 21; x += 1) {
+        stored.territory.owners[y * 100 + x] = victim.territoryIndex;
+      }
+    }
+    Object.assign(attacker, {
+      territoryX: 21,
+      territoryY: 23,
+      territoryTrail: [{ x: 23, y: 23 }],
+    });
+    await ctx.storage.put('room', stored);
+
+    const socket = {
+      deserializeAttachment: () => ({ token }),
+      send: vi.fn(),
+    };
+    await room.webSocketMessage(socket, JSON.stringify({
+      type: 'territory-move',
+      direction: { x: 0, y: -1 },
+    }));
+
+    const updated = await ctx.storage.get('room');
+    expect(updated.territory.owners[20 * 100 + 20]).toBe(attacker.territoryIndex);
+    expect(updated.territory.owners[21 * 100 + 21]).toBe(attacker.territoryIndex);
+    expect(victim.score).toBe(25);
+  });
+
+  it('keeps teammate territory protected when a loop closes', async () => {
+    const ctx = createContext();
+    const room = new ArcadeGameRoom(ctx);
+    const createdResponse = await room.fetch(post('/create', {
+      game: 'territory',
+      botCount: 1,
+      mode: 'teams',
+      teamCount: 2,
+    }));
+    const { token } = await createdResponse.json();
+    const stored = await ctx.storage.get('room');
+    const [attacker, teammate] = stored.players;
+    teammate.team = attacker.team;
+
+    for (let y = 29; y <= 32; y += 1) {
+      for (let x = 29; x <= 32; x += 1) {
+        if (x === 29 || x === 32 || y === 29 || y === 32) {
+          stored.territory.owners[y * 100 + x] = attacker.territoryIndex;
+        }
+      }
+    }
+    for (let y = 30; y <= 31; y += 1) {
+      for (let x = 30; x <= 31; x += 1) {
+        stored.territory.owners[y * 100 + x] = teammate.territoryIndex;
+      }
+    }
+    Object.assign(attacker, {
+      territoryX: 31,
+      territoryY: 33,
+      territoryTrail: [{ x: 33, y: 33 }],
+    });
+    await ctx.storage.put('room', stored);
+
+    const socket = {
+      deserializeAttachment: () => ({ token }),
+      send: vi.fn(),
+    };
+    await room.webSocketMessage(socket, JSON.stringify({
+      type: 'territory-move',
+      direction: { x: 0, y: -1 },
+    }));
+
+    const updated = await ctx.storage.get('room');
+    expect(updated.territory.owners[30 * 100 + 30]).toBe(teammate.territoryIndex);
+  });
+
+  it('rejects unsupported Territory Loop map sizes', async () => {
+    const room = new ArcadeGameRoom(createContext());
+    const response = await room.fetch(post('/create', {
+      game: 'territory',
+      mapSize: '__proto__',
+    }));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining('map size') });
   });
 
   it('rejects unsupported games and invalid bot counts', async () => {

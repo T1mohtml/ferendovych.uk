@@ -7,8 +7,10 @@ const ROOM_TTL = 24 * 60 * 60 * 1000;
 const ARCADE_GAMES = new Set(['territory', 'snake', 'tetris', 'space', 'runner', 'pulse', 'voxel-shooter']);
 const MAX_PLAYERS = 10;
 const MAX_TEAMS = 10;
-const TERRITORY_WIDTH = 100;
-const TERRITORY_HEIGHT = 100;
+const TERRITORY_SIZES = {
+  standard: { width: 100, height: 100 },
+  gigantic: { width: 300, height: 300 },
+};
 const TERRITORY_SPAWNS = [
   { x: 10, y: 10 },
   { x: 89, y: 89 },
@@ -102,12 +104,26 @@ function spawnPoint(index) {
   return { x: Math.cos(angle) * 8, z: Math.sin(angle) * 8 };
 }
 
-function territoryCellIndex(x, y) {
-  return y * TERRITORY_WIDTH + x;
+function territoryDimensions(room) {
+  return Object.hasOwn(TERRITORY_SIZES, room.mapSize)
+    ? TERRITORY_SIZES[room.mapSize]
+    : TERRITORY_SIZES.standard;
+}
+
+function territorySpawn(index, width, height) {
+  const spawn = TERRITORY_SPAWNS[index];
+  return {
+    x: Math.round((spawn.x / 99) * (width - 1)),
+    y: Math.round((spawn.y / 99) * (height - 1)),
+  };
+}
+
+function territoryCellIndex(x, y, width) {
+  return y * width + x;
 }
 
 function setTerritoryOwner(room, x, y, owner) {
-  const index = territoryCellIndex(x, y);
+  const index = territoryCellIndex(x, y, room.territory.width);
   if (room.territory.owners[index] === owner) return;
   room.territory.owners[index] = owner;
   room.territory.delta.push([index, owner]);
@@ -115,16 +131,17 @@ function setTerritoryOwner(room, x, y, owner) {
 
 function initializeTerritory(room, player) {
   const playerIndex = room.players.indexOf(player);
-  const spawn = TERRITORY_SPAWNS[playerIndex];
   if (!room.territory) {
+    const { width, height } = territoryDimensions(room);
     room.territory = {
-      width: TERRITORY_WIDTH,
-      height: TERRITORY_HEIGHT,
-      owners: Array(TERRITORY_WIDTH * TERRITORY_HEIGHT).fill(-1),
+      width,
+      height,
+      owners: Array(width * height).fill(-1),
       revision: 0,
       delta: [],
     };
   }
+  const spawn = territorySpawn(playerIndex, room.territory.width, room.territory.height);
   player.territoryIndex = playerIndex;
   player.territoryX = spawn.x;
   player.territoryY = spawn.y;
@@ -146,7 +163,11 @@ function ensureTerritory(room) {
 
 function territoryResetPlayer(room, player) {
   player.territoryTrail = [];
-  const spawn = TERRITORY_SPAWNS[player.territoryIndex];
+  const spawn = territorySpawn(
+    player.territoryIndex,
+    room.territory.width,
+    room.territory.height,
+  );
   player.territoryX = spawn.x;
   player.territoryY = spawn.y;
   player.territoryDirection = { x: 1, y: 0 };
@@ -161,38 +182,43 @@ function captureTerritory(room, player) {
   player.territoryTrail = [];
 
   const { owners } = room.territory;
+  const { width, height } = room.territory;
   const exterior = new Uint8Array(owners.length);
   const queue = [];
+  const isProtected = (owner) => owner === player.territoryIndex
+    || (room.mode === 'teams' && room.players[owner]?.team === player.team);
   const addExterior = (index) => {
-    if (owners[index] === -1 && exterior[index] === 0) {
+    if (!isProtected(owners[index]) && exterior[index] === 0) {
       exterior[index] = 1;
       queue.push(index);
     }
   };
-  for (let x = 0; x < TERRITORY_WIDTH; x += 1) {
-    addExterior(territoryCellIndex(x, 0));
-    addExterior(territoryCellIndex(x, TERRITORY_HEIGHT - 1));
+  for (let x = 0; x < width; x += 1) {
+    addExterior(territoryCellIndex(x, 0, width));
+    addExterior(territoryCellIndex(x, height - 1, width));
   }
-  for (let y = 0; y < TERRITORY_HEIGHT; y += 1) {
-    addExterior(territoryCellIndex(0, y));
-    addExterior(territoryCellIndex(TERRITORY_WIDTH - 1, y));
+  for (let y = 0; y < height; y += 1) {
+    addExterior(territoryCellIndex(0, y, width));
+    addExterior(territoryCellIndex(width - 1, y, width));
   }
   for (let cursor = 0; cursor < queue.length; cursor += 1) {
     const index = queue[cursor];
-    const x = index % TERRITORY_WIDTH;
-    const y = Math.floor(index / TERRITORY_WIDTH);
+    const x = index % width;
+    const y = Math.floor(index / width);
     if (x > 0) addExterior(index - 1);
-    if (x < TERRITORY_WIDTH - 1) addExterior(index + 1);
-    if (y > 0) addExterior(index - TERRITORY_WIDTH);
-    if (y < TERRITORY_HEIGHT - 1) addExterior(index + TERRITORY_WIDTH);
+    if (x < width - 1) addExterior(index + 1);
+    if (y > 0) addExterior(index - width);
+    if (y < height - 1) addExterior(index + width);
   }
   for (let index = 0; index < owners.length; index += 1) {
-    if (owners[index] === -1 && exterior[index] === 0) {
+    if (!isProtected(owners[index]) && exterior[index] === 0) {
       room.territory.owners[index] = player.territoryIndex;
       room.territory.delta.push([index, player.territoryIndex]);
     }
   }
-  player.score = owners.filter((owner) => owner === player.territoryIndex).length;
+  room.players.forEach((entry) => {
+    entry.score = owners.filter((owner) => owner === entry.territoryIndex).length;
+  });
 }
 
 function moveTerritoryPlayer(room, player, direction, now, allowReverse = false) {
@@ -207,9 +233,10 @@ function moveTerritoryPlayer(room, player, direction, now, allowReverse = false)
     && direction.y === -player.territoryDirection.y) return false;
   if (!player.bot && now - (player.lastTerritoryMoveAt || 0) < 120) return false;
 
+  const { width, height } = room.territory;
   const x = player.territoryX + direction.x;
   const y = player.territoryY + direction.y;
-  if (x < 0 || x >= TERRITORY_WIDTH || y < 0 || y >= TERRITORY_HEIGHT) {
+  if (x < 0 || x >= width || y < 0 || y >= height) {
     territoryResetPlayer(room, player);
   } else {
     const ownTrail = player.territoryTrail.some((cell) => cell.x === x && cell.y === y);
@@ -241,7 +268,7 @@ function moveTerritoryPlayer(room, player, direction, now, allowReverse = false)
       player.territoryX = x;
       player.territoryY = y;
       player.territoryDirection = direction;
-      const owner = room.territory.owners[territoryCellIndex(x, y)];
+      const owner = room.territory.owners[territoryCellIndex(x, y, width)];
       if (owner === player.territoryIndex && player.territoryTrail.length > 0) {
         captureTerritory(room, player);
       } else if (owner !== player.territoryIndex) {
@@ -584,6 +611,10 @@ export class ArcadeGameRoom {
       if (!Number.isInteger(botCount) || botCount < 0 || botCount > 9) {
         return jsonResponse({ error: 'Territory Loop supports up to nine bots.' }, 400);
       }
+      const mapSize = body.game === 'territory' ? body.mapSize ?? 'standard' : 'standard';
+      if (body.game === 'territory' && !Object.hasOwn(TERRITORY_SIZES, mapSize)) {
+        return jsonResponse({ error: 'Choose a supported Territory Loop map size.' }, 400);
+      }
       const mode = body.mode === 'teams' ? 'teams' : 'ffa';
       const teamCount = mode === 'teams' ? body.teamCount : 0;
       if (mode === 'teams' && (!Number.isInteger(teamCount) || teamCount < 2 || teamCount > MAX_TEAMS)) {
@@ -654,6 +685,7 @@ export class ArcadeGameRoom {
         name: roomName,
         visibility: body.visibility === 'private' ? 'private' : 'public',
         game: body.game,
+        mapSize,
         mode,
         teamCount,
         players,
@@ -669,6 +701,7 @@ export class ArcadeGameRoom {
         token,
         playerId: players[0].id,
         game: room.game,
+        mapSize: room.mapSize,
         roomName: room.name,
         visibility: room.visibility,
         mode: room.mode,
@@ -958,6 +991,7 @@ export class ArcadeGameRoom {
     const elapsed = Math.min(now - room.lastTickAt, 5_000) / 1_000;
     if (room.game === 'territory') {
       room.territory.delta = [];
+      const { width, height } = room.territory;
       for (const player of room.players.filter((entry) => entry.bot)) {
         const current = player.territoryDirection;
         const turnRight = { x: -current.y, y: current.x };
@@ -971,8 +1005,8 @@ export class ArcadeGameRoom {
         const direction = options.find((option) => {
           const x = player.territoryX + option.x;
           const y = player.territoryY + option.y;
-          return x >= 0 && x < TERRITORY_WIDTH
-            && y >= 0 && y < TERRITORY_HEIGHT
+          return x >= 0 && x < width
+            && y >= 0 && y < height
             && !player.territoryTrail.some((cell) => cell.x === x && cell.y === y);
         }) || turnRight;
         moveTerritoryPlayer(room, player, direction, now);
@@ -1054,6 +1088,7 @@ export class ArcadeGameRoom {
     const state = {
       type: 'state',
       game: room.game,
+      mapSize: room.mapSize || 'standard',
       mode: room.mode,
       teamCount: room.teamCount,
       teamScores: getTeamScores(room.players, room.teamCount),

@@ -1297,6 +1297,24 @@
   color: #d7fb73;
 }
 
+.arcade-territory-player-label {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.arcade-territory-player-label::before {
+  width: 0.65rem;
+  height: 0.65rem;
+  flex: 0 0 auto;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  background: var(--territory-player-color);
+  box-shadow: 0 0 0.45rem var(--territory-player-color);
+  content: '';
+}
+
 .arcade-room-standings strong {
   color: #fff;
   white-space: nowrap;
@@ -1472,5 +1490,131 @@
 
   .arcade-voxel-controls {
     align-items: center;
+  }
+}
+
+@media (max-width: 640px) {
+  .arcade-page {
+    width: min(100% - 1rem, 960px);
+    padding-top: 5.5rem;
+    padding-bottom: 1.5rem;
+  }
+
+  .arcade-header {
+    margin-bottom: 1.25rem;
+  }
+
+  .arcade-panel,
+  .arcade-game-card {
+    padding: 1rem;
+  }
+
+  .arcade-game-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .arcade-game-card {
+    min-height: 0;
+  }
+
+  .arcade-profile-current {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .arcade-profile-tabs button {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+
+  .arcade-profile-form input {
+    width: 100%;
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .arcade-button,
+  .arcade-back-button,
+  .arcade-quiet-button {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+
+  .arcade-pin-form input,
+  .arcade-guess-form input,
+  .arcade-join-room input {
+    min-height: 44px;
+    max-width: none;
+    font-size: 16px;
+  }
+
+  .arcade-board {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: min(100%, 260px);
+  }
+
+  .arcade-square {
+    width: 100%;
+    min-height: 56px;
+  }
+
+  .arcade-directory-list li,
+  .arcade-room-invite {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .arcade-directory-list button,
+  .arcade-online-controls > .arcade-button {
+    width: 100%;
+  }
+
+  .arcade-territory-options {
+    flex-wrap: wrap;
+  }
+
+  .arcade-territory-options select {
+    min-height: 44px;
+  }
+
+  .arcade-territory-online .arcade-territory-options {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.35rem;
+  }
+
+  .arcade-territory-online .arcade-territory-options input,
+  .arcade-territory-online .arcade-territory-options select {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .arcade-territory-map {
+    height: min(55svh, 480px);
+    min-height: 240px;
+  }
+
+  .arcade-territory-online-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .arcade-territory-online-controls > .arcade-game-controls {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .arcade-territory-pad {
+    grid-template-columns: repeat(3, 56px);
+    grid-template-rows: repeat(2, 52px);
+    align-self: center;
+  }
+
+  .arcade-territory-pad button {
+    min-height: 48px;
+    font-size: 1.3rem;
+  }
+
+  .arcade-territory-player-label {
+    overflow-wrap: anywhere;
   }
 }

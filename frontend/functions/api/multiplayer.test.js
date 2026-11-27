@@ -43,6 +43,7 @@ describe('multiplayer API', () => {
           username: 'SpoofedName',
           profileId: 'spoofed-profile',
           botCount: 1,
+          mapSize: 'gigantic',
           mode: 'teams',
           teamCount: 2,
         }),
@@ -61,6 +62,7 @@ describe('multiplayer API', () => {
       username: 'RealName',
       profileId: 'trusted-profile',
       botCount: 1,
+      mapSize: 'gigantic',
       mode: 'teams',
       teamCount: 2,
     });
