@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
+
+const TicTacToeOnline = lazy(() => import('./TicTacToeOnline.jsx'));
 
 const WIN_LINES = [
   [0, 1, 2], [3, 4, 5], [6, 7, 8],
@@ -86,6 +88,14 @@ export default function TicTacToe() {
     setMode('');
   };
 
+  if (mode === 'online') {
+    return (
+      <Suspense fallback={<p className="arcade-game-message">Loading invite room…</p>}>
+        <TicTacToeOnline onExit={changeMode} />
+      </Suspense>
+    );
+  }
+
   const playSquare = (index) => {
     if (!mode || squares[index] || winner || isDraw || botTurn) return;
     const nextSquares = [...squares];
@@ -129,6 +139,11 @@ export default function TicTacToe() {
             <span aria-hidden="true">🤖</span>
             <strong>Take on the bot</strong>
             <small>You are X. The bot plays O.</small>
+          </button>
+          <button type="button" className="arcade-mode-card" onClick={() => setMode('online')}>
+            <span aria-hidden="true">🌐</span>
+            <strong>Invite a friend</strong>
+            <small>Play live with a room code.</small>
           </button>
         </div>
       ) : (

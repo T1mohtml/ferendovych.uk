@@ -6,6 +6,7 @@ import TicTacToe from './arcade/TicTacToe.jsx';
 import { createObstacleRow } from './arcade/runnerLogic.js';
 
 const SpaceShooter = lazy(() => import('./arcade/SpaceShooter.jsx'));
+const PulseRunner = lazy(() => import('./arcade/PulseRunner.jsx'));
 
 const DEMO_PIN = '5643';
 const TERRITORY_SIZES = {
@@ -406,7 +407,7 @@ export default function Arcade() {
       <header className="arcade-header">
         <p className="arcade-eyebrow">AFTER HOURS · SIDE QUESTS</p>
         <h1>Pick a side quest<span>!</span></h1>
-        <p className="arcade-lede">Seven homemade distractions. One screen. Absolutely no productivity.</p>
+        <p className="arcade-lede">Eight homemade distractions. One screen. Absolutely no productivity.</p>
       </header>
 
       {!unlocked ? (
@@ -450,11 +451,16 @@ export default function Arcade() {
               <SpaceShooter />
             </Suspense>
           )}
+          {activeGame === 'pulse-runner' && (
+            <Suspense fallback={<p className="arcade-note">Lining up the beat…</p>}>
+              <PulseRunner />
+            </Suspense>
+          )}
         </section>
       ) : (
         <section className="arcade-dashboard" aria-label="Game dashboard">
           <p className="arcade-note">
-            Seven tiny worlds, made to waste a spare five minutes. Pick your poison.
+            Eight tiny worlds, made to waste a spare five minutes. Pick your poison.
           </p>
           <div className="arcade-game-grid">
             <article className="arcade-game-card">
@@ -498,6 +504,12 @@ export default function Arcade() {
               <h2>Star Scrapper</h2>
               <p>Three lives, alien return fire, and bigger bounties for tougher ships.</p>
               <button type="button" className="arcade-button" onClick={() => setActiveGame('space')}>Play</button>
+            </article>
+            <article className="arcade-game-card">
+              <span className="arcade-game-icon" aria-hidden="true">💠</span>
+              <h2>Vector Rush</h2>
+              <p>Eight original levels. Jump, fly, flip gravity, and ride the beat.</p>
+              <button type="button" className="arcade-button" onClick={() => setActiveGame('pulse-runner')}>Play</button>
             </article>
           </div>
         </section>

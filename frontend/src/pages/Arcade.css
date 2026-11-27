@@ -109,6 +109,32 @@
   letter-spacing: 0.3em;
 }
 
+.arcade-join-room {
+  display: grid;
+  gap: 0.6rem;
+  margin-top: 0.25rem;
+}
+
+.arcade-join-room label {
+  font-weight: 650;
+}
+
+.arcade-join-room input {
+  width: 10.5rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 0.5rem;
+  background: rgba(0, 0, 0, 0.25);
+  color: #fff;
+  font: 800 1rem ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.arcade-join-room small {
+  color: rgba(255, 255, 255, 0.55);
+}
+
 .arcade-button,
 .arcade-back-button,
 .arcade-quiet-button {
@@ -399,6 +425,56 @@
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   gap: 0.75rem;
   margin-top: 1.2rem;
+}
+
+.arcade-online-controls {
+  display: grid;
+  justify-items: start;
+  gap: 1.2rem;
+  margin: 1.2rem 0;
+}
+
+.arcade-room-invite {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 1.2rem 0;
+  padding: 0.9rem 1rem;
+  border: 1px solid rgba(61, 214, 208, 0.32);
+  border-radius: 0.65rem;
+  background: rgba(61, 214, 208, 0.07);
+}
+
+.arcade-room-invite div {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.arcade-room-invite span,
+.arcade-online-meta {
+  color: rgba(255, 255, 255, 0.58);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.arcade-room-invite strong {
+  color: #71f7da;
+  font: 900 1.55rem ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.17em;
+}
+
+.arcade-online-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  margin: -0.5rem 0 0.8rem;
+}
+
+.arcade-online-meta strong {
+  color: #fff;
 }
 
 .arcade-mode-card {
@@ -755,5 +831,213 @@
 
   .arcade-tetris-layout {
     gap: 0.7rem;
+  }
+}
+
+.pulse-runner {
+  max-width: 900px;
+}
+
+.pulse-level-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 0.65rem;
+  margin: 1.1rem 0;
+}
+
+.pulse-menu-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.5rem;
+}
+
+.pulse-level-card {
+  position: relative;
+  display: grid;
+  min-height: 132px;
+  gap: 0.4rem;
+  align-content: start;
+  justify-items: start;
+  border: 1px solid color-mix(in srgb, var(--pulse-accent) 32%, transparent);
+  border-top: 3px solid var(--pulse-accent);
+  border-radius: 0.6rem;
+  padding: 0.8rem;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.065), rgba(0, 0, 0, 0.16));
+  color: #fff;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 140ms ease, background 140ms ease;
+}
+
+.pulse-level-card:hover {
+  background: color-mix(in srgb, var(--pulse-accent) 12%, rgba(12, 14, 25, 0.9));
+  transform: translateY(-2px);
+}
+
+.pulse-level-card:focus-visible,
+.pulse-action-button:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+}
+
+.pulse-level-number {
+  color: var(--pulse-accent);
+  font: 800 0.72rem ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.12em;
+}
+
+.pulse-level-card strong {
+  font: 750 1rem ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.pulse-level-card small,
+.pulse-level-modes,
+.pulse-level-best {
+  color: rgba(255, 255, 255, 0.62);
+  font: 600 0.68rem ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+}
+
+.pulse-level-best {
+  position: absolute;
+  top: 0.8rem;
+  right: 0.65rem;
+  color: var(--pulse-accent);
+}
+
+.pulse-hud {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  margin: 0.75rem 0 0.45rem;
+  color: rgba(255, 255, 255, 0.55);
+  font: 700 0.67rem ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.07em;
+}
+
+.pulse-hud strong {
+  margin-left: 0.3rem;
+  color: #fff;
+  letter-spacing: normal;
+}
+
+.pulse-mode-tag {
+  border: 1px solid color-mix(in srgb, var(--pulse-accent) 48%, transparent);
+  border-radius: 999px;
+  padding: 0.25rem 0.6rem;
+  background: color-mix(in srgb, var(--pulse-accent) 12%, transparent);
+  color: var(--pulse-accent);
+}
+
+.pulse-progress {
+  overflow: hidden;
+  height: 5px;
+  margin-bottom: 0.8rem;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.pulse-progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #68e7ff, #b7ff69);
+  transition: width 100ms linear;
+}
+
+.pulse-canvas-shell {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 0.7rem;
+  background: #11172e;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
+}
+
+.pulse-canvas-shell canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.pulse-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 1rem;
+  background: rgba(8, 10, 24, 0.82);
+  text-align: center;
+  backdrop-filter: blur(4px);
+}
+
+.pulse-overlay h3 {
+  margin: 0.25rem 0 0;
+  color: #fff;
+  font-size: clamp(1.25rem, 4vw, 2rem);
+}
+
+.pulse-overlay p {
+  margin: 0.25rem 0 0.7rem;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.pulse-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.8rem;
+}
+
+.pulse-controls > div {
+  display: grid;
+  flex: 1 1 220px;
+  gap: 0.25rem;
+}
+
+.pulse-controls strong {
+  color: #fff;
+  font-size: 0.82rem;
+}
+
+.pulse-controls span {
+  color: rgba(255, 255, 255, 0.55);
+  font: 600 0.68rem ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-transform: uppercase;
+}
+
+.pulse-action-button {
+  min-width: 112px;
+  min-height: 44px;
+  border: 1px solid rgba(183, 255, 105, 0.6);
+  border-radius: 0.5rem;
+  background: linear-gradient(145deg, #d7fb73, #83ffc8);
+  color: #152112;
+  font: 850 0.72rem ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.08em;
+  touch-action: none;
+  user-select: none;
+  cursor: pointer;
+}
+
+@media (max-width: 520px) {
+  .pulse-hud {
+    font-size: 0.6rem;
+  }
+
+  .pulse-level-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

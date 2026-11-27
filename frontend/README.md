@@ -14,3 +14,14 @@ The React Compiler is not enabled on this template. To add it, see [this documen
 ## Expanding the ESLint configuration
 
 If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+
+## Tic-tac-toe invite rooms
+
+Online games use a separate Cloudflare Worker with a Durable Object for each invite room.
+
+For local development, open two terminals in `frontend`:
+
+1. Run `npm run rooms:dev` to start the local room worker.
+2. Run `npm run pages:dev` to build the frontend and start Pages Functions locally.
+
+For deployment, run `npm run rooms:deploy` first so the `ferendovych-uk-game-rooms` Worker exists, then deploy the Pages site. The Pages Durable Object binding is configured in `wrangler.toml`; Pages does not deploy the room Worker itself.

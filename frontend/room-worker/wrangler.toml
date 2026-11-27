@@ -1,0 +1,11 @@
+name = "ferendovych-uk-game-rooms"
+main = "src/index.js"
+compatibility_date = "2026-11-27"
+
+[[durable_objects.bindings]]
+name = "TICTACTOE_ROOMS"
+class_name = "TicTacToeRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["TicTacToeRoom"]

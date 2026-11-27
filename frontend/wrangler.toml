@@ -6,3 +6,8 @@ binding = "DB"
 database_name = "guestbook-db"
 database_id = "a7448071-80de-423f-a2e9-97a7254442b7"
 
+[[durable_objects.bindings]]
+name = "TICTACTOE_ROOMS"
+class_name = "TicTacToeRoom"
+script_name = "ferendovych-uk-game-rooms"
+
