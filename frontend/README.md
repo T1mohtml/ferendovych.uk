@@ -24,4 +24,4 @@ For local development, open two terminals in `frontend`:
 1. Run `npm run rooms:dev` to start the local room worker.
 2. Run `npm run pages:dev` to build the frontend and start Pages Functions locally.
 
-For deployment, run `npm run rooms:deploy` first so the `ferendovych-uk-game-rooms` Worker exists, then deploy the Pages site. The Pages Durable Object binding is configured in `wrangler.toml`; Pages does not deploy the room Worker itself.
+For the first deployment, authenticate Wrangler with `npx wrangler login`, then run `npm run rooms:deploy` from `frontend` using the same Cloudflare account as the Pages project. Wait for the Worker deployment to succeed, then retry the Pages deployment. The Pages Durable Object binding is configured in `wrangler.toml`; Pages does not deploy the room Worker itself. Deploy the room Worker again when its code or Durable Object migrations change.
