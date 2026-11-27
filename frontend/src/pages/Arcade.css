@@ -8,6 +8,367 @@
   color: #f8fafc;
 }
 
+.arcade-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.arcade-room-chat {
+  position: fixed;
+  z-index: 90;
+  right: max(1rem, env(safe-area-inset-right));
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  width: min(23rem, calc(100vw - 2rem));
+  color: #f8fafc;
+}
+
+.arcade-room-chat-panel {
+  display: grid;
+  height: min(25rem, 55vh);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  margin-bottom: 0.65rem;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 0.9rem;
+  background: rgba(15, 18, 24, 0.97);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(16px);
+}
+
+.arcade-room-chat-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.8rem 0.9rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.arcade-room-chat-heading > div {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.arcade-room-chat-heading span,
+.arcade-room-chat-messages time {
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 0.75rem;
+}
+
+.arcade-room-chat-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0.8rem;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.arcade-room-chat-messages li:not(.arcade-room-chat-empty) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.2rem 0.5rem;
+}
+
+.arcade-room-chat-messages li strong {
+  color: #bef264;
+  font-size: 0.82rem;
+}
+
+.arcade-room-chat-messages li p {
+  grid-column: 1 / -1;
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 0.9rem;
+}
+
+.arcade-room-chat-messages time {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.arcade-room-chat-empty {
+  margin: auto;
+  color: rgba(255, 255, 255, 0.58);
+  font-size: 0.9rem;
+}
+
+.arcade-room-chat-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  padding: 0.7rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.arcade-room-chat-form input {
+  min-width: 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 0.55rem;
+  background: rgba(0, 0, 0, 0.28);
+  color: #fff;
+  font: inherit;
+}
+
+.arcade-room-chat-toggle {
+  display: block;
+  margin-left: auto;
+  padding: 0.72rem 1rem;
+  border: 1px solid rgba(190, 242, 100, 0.42);
+  border-radius: 999px;
+  background: #19251a;
+  color: #d9f99d;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.32);
+}
+
+.arcade-room-chat-toggle:hover {
+  background: #263822;
+}
+
+.arcade-chat-create,
+.arcade-chat-invite {
+  display: grid;
+  width: min(100%, 34rem);
+  gap: 0.6rem;
+  margin: 1rem 0;
+}
+
+.arcade-chat-create input,
+.arcade-chat-create select,
+.arcade-chat-invite input,
+.arcade-chat-send input {
+  min-width: 0;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 0.55rem;
+  background: rgba(0, 0, 0, 0.25);
+  color: #fff;
+  font: inherit;
+}
+
+.arcade-chat-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(12rem, 0.38fr);
+  gap: 1rem;
+  margin: 1rem 0;
+}
+
+.arcade-chat-history,
+.arcade-chat-members {
+  min-width: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 0.8rem;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.arcade-chat-history {
+  display: grid;
+  min-height: 23rem;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.arcade-chat-messages {
+  display: flex;
+  max-height: 26rem;
+  flex-direction: column;
+  gap: 0.8rem;
+  margin: 0;
+  padding: 1rem;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.arcade-chat-messages li > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.arcade-chat-messages li strong {
+  color: #bef264;
+}
+
+.arcade-chat-messages time {
+  color: rgba(255, 255, 255, 0.52);
+  font-size: 0.72rem;
+}
+
+.arcade-chat-messages li p {
+  margin: 0.2rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+.arcade-chat-send {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.arcade-chat-members {
+  padding: 0.8rem;
+}
+
+.arcade-chat-members h3 {
+  margin: 0 0 0.75rem;
+  font-size: 0.95rem;
+}
+
+.arcade-chat-members ul,
+.arcade-chat-admin-list {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.arcade-chat-members li,
+.arcade-chat-admin-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.arcade-chat-kick {
+  padding: 0.3rem 0.5rem;
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  border-radius: 0.4rem;
+  background: rgba(127, 29, 29, 0.35);
+  color: #fecaca;
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.arcade-chat-member-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.3rem;
+}
+
+.arcade-chat-moderation-button {
+  padding: 0.25rem 0.4rem;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 0.35rem;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.85);
+  font: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.arcade-chat-moderation-list {
+  display: grid;
+  gap: 0.45rem;
+  margin-top: 1rem;
+}
+
+.arcade-chat-moderation-list h4 {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.arcade-chat-moderation-list > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.arcade-chat-room-controls,
+.arcade-chat-global-bans {
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 0.8rem;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.arcade-chat-room-controls h3,
+.arcade-chat-global-bans h3 {
+  margin: 0 0 0.75rem;
+}
+
+.arcade-chat-room-controls form {
+  display: grid;
+  max-width: 34rem;
+  gap: 0.55rem;
+}
+
+.arcade-chat-room-controls input,
+.arcade-chat-room-controls select {
+  min-width: 0;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 0.55rem;
+  background: rgba(0, 0, 0, 0.25);
+  color: #fff;
+  font: inherit;
+}
+
+.arcade-chat-room-controls select option {
+  color: #111;
+}
+
+.arcade-chat-admin-panel {
+  max-width: 720px;
+}
+
+.arcade-chat-admin-panel > h2 {
+  margin-top: 1.5rem;
+}
+
+.arcade-chat-admin-list {
+  margin: 1rem 0;
+}
+
+.arcade-chat-admin-list li {
+  padding: 0.75rem;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 0.6rem;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.arcade-chat-admin-list li > div {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.arcade-chat-admin-list li span {
+  color: rgba(255, 255, 255, 0.58);
+  font-size: 0.8rem;
+}
+
+@media (max-width: 650px) {
+  .arcade-chat-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .arcade-chat-members ul {
+    max-height: 12rem;
+    overflow-y: auto;
+  }
+}
+
 .arcade-page::before {
   position: fixed;
   z-index: -1;
@@ -107,6 +468,132 @@
 
 .arcade-pin-form input {
   letter-spacing: 0.3em;
+}
+
+.arcade-coinflip-panel {
+  display: grid;
+  justify-items: center;
+  gap: 1.1rem;
+  margin-top: 1rem;
+}
+
+.arcade-coinflip-options,
+.arcade-coinflip-online-form {
+  display: grid;
+  width: min(100%, 28rem);
+  gap: 0.55rem;
+}
+
+.arcade-coinflip-options {
+  grid-template-columns: 1fr minmax(5rem, 7rem);
+  align-items: center;
+}
+
+.arcade-coinflip-options input,
+.arcade-coinflip-online-form input,
+.arcade-coinflip-online-form select {
+  min-width: 0;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 0.5rem;
+  background: rgba(0, 0, 0, 0.25);
+  color: #fff;
+  font: inherit;
+}
+
+.arcade-coinflip-score {
+  position: relative;
+  display: flex;
+  width: min(100%, 24rem);
+  align-items: center;
+  justify-content: center;
+  gap: 1.2rem;
+  padding: 1rem 1rem 1.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 0.8rem;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.arcade-coinflip-score > div {
+  display: grid;
+  min-width: 5rem;
+  justify-items: center;
+  gap: 0.2rem;
+}
+
+.arcade-coinflip-score > div span {
+  color: rgba(255, 255, 255, 0.72);
+  text-align: center;
+}
+
+.arcade-coinflip-score > div strong {
+  color: #d7fb73;
+  font-size: 2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.arcade-coinflip-score-divider {
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.arcade-coinflip-score small {
+  position: absolute;
+  right: 0;
+  bottom: 0.35rem;
+  left: 0;
+  color: rgba(255, 255, 255, 0.55);
+  text-align: center;
+}
+
+.arcade-coin {
+  display: grid;
+  width: 6rem;
+  height: 6rem;
+  place-items: center;
+  border: 5px solid #f6c453;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 35% 30%, #fff1b8, #e6a827 65%, #a96612);
+  box-shadow: inset 0 0 0 4px rgba(114, 68, 11, 0.25), 0 8px 20px rgba(0, 0, 0, 0.3);
+  color: #57380c;
+  font: 900 2.4rem Georgia, serif;
+}
+
+.arcade-coin.is-spinning {
+  animation: arcade-coin-spin 0.22s linear infinite;
+}
+
+.arcade-coinflip-choices,
+.arcade-coinflip-result {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem;
+}
+
+.arcade-coinflip-result {
+  align-items: center;
+  flex-direction: column;
+}
+
+.arcade-coinflip-result p,
+.arcade-coinflip-panel > .arcade-game-message {
+  margin: 0;
+  text-align: center;
+}
+
+.arcade-coinflip-online-form .arcade-button {
+  margin-top: 0.35rem;
+}
+
+@keyframes arcade-coin-spin {
+  50% { transform: rotateY(180deg) scale(0.82); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arcade-coin.is-spinning {
+    animation: none;
+  }
 }
 
 .arcade-join-room {

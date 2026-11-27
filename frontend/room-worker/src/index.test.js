@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ArcadeGameRoom, TicTacToeRoom } from './index.js';
+import { ArcadeChatRoom, ArcadeGameRoom, TicTacToeRoom } from './index.js';
 
 function createContext() {
   const values = new Map();
@@ -26,6 +26,98 @@ function post(path, body) {
 }
 
 describe('ArcadeGameRoom', () => {
+  it('validates Coin Flip target points when creating a room', async () => {
+    const room = new ArcadeGameRoom(createContext());
+    const invalid = await room.fetch(post('/create', { game: 'coinflip', targetScore: 0 }));
+    expect(invalid.status).toBe(400);
+
+    const valid = await room.fetch(post('/create', { game: 'coinflip', targetScore: 12 }));
+    expect(valid.status).toBe(201);
+    expect(await valid.json()).toMatchObject({ game: 'coinflip', targetScore: 12 });
+    expect(await room.ctx.storage.get('room')).toMatchObject({
+      game: 'coinflip',
+      targetScore: 12,
+      players: [{ score: 0, guess: null }],
+    });
+
+  });
+
+  it('scores locked Coin Flip guesses on the server and requires both players for a rematch', async () => {
+    const ctx = createContext();
+    const room = new ArcadeGameRoom(ctx);
+    const createdResponse = await room.fetch(post('/create', {
+      game: 'coinflip',
+      targetScore: 1,
+      username: 'Alice',
+    }));
+    const host = await createdResponse.json();
+    const joinedResponse = await room.fetch(post('/join', {
+      game: 'coinflip',
+      username: 'Bob',
+    }));
+    const guest = await joinedResponse.json();
+    const hostSocket = {
+      readyState: 1,
+      deserializeAttachment: () => ({ token: host.token }),
+      send: vi.fn(),
+    };
+    const guestSocket = {
+      readyState: 1,
+      deserializeAttachment: () => ({ token: guest.token }),
+      send: vi.fn(),
+    };
+    ctx.sockets.push(hostSocket, guestSocket);
+    const random = vi.spyOn(crypto, 'getRandomValues').mockImplementation((bytes) => {
+      bytes[0] = 1;
+      return bytes;
+    });
+
+    await room.webSocketMessage(hostSocket, JSON.stringify({ type: 'coinflip-guess', guess: 'heads' }));
+    expect(await ctx.storage.get('room')).toMatchObject({
+      finished: false,
+      players: [{ score: 0, guess: 'heads' }, { score: 0, guess: null }],
+    });
+    const pendingState = JSON.parse(hostSocket.send.mock.calls.at(-1)[0]);
+    expect(pendingState.players.map(({ hasGuessed }) => hasGuessed)).toEqual([true, false]);
+    expect(pendingState.lastGuesses).toBeNull();
+    await room.webSocketMessage(hostSocket, JSON.stringify({ type: 'coinflip-guess', guess: 'tails' }));
+    expect(hostSocket.send).toHaveBeenCalledWith(expect.stringContaining('already locked'));
+
+    await room.webSocketMessage(guestSocket, JSON.stringify({ type: 'coinflip-guess', guess: 'tails' }));
+    expect(await ctx.storage.get('room')).toMatchObject({
+      finished: true,
+      winner: host.playerId,
+      lastFlip: 'heads',
+      lastGuesses: { [host.playerId]: 'heads', [guest.playerId]: 'tails' },
+      players: [{ score: 1 }, { score: 0 }],
+    });
+
+    await room.webSocketMessage(hostSocket, JSON.stringify({ type: 'coinflip-rematch' }));
+    expect(await ctx.storage.get('room')).toMatchObject({
+      finished: true,
+      rematchVotes: { [host.playerId]: true },
+    });
+    await room.webSocketMessage(guestSocket, JSON.stringify({ type: 'coinflip-rematch' }));
+    expect(await ctx.storage.get('room')).toMatchObject({
+      finished: false,
+      winner: null,
+      roundNumber: 0,
+      lastFlip: null,
+      players: [{ score: 0, guess: null }, { score: 0, guess: null }],
+    });
+    random.mockRestore();
+  });
+
+  it('limits Coin Flip rooms to two players', async () => {
+    const room = new ArcadeGameRoom(createContext());
+    await room.fetch(post('/create', { game: 'coinflip', targetScore: 5 }));
+    await room.fetch(post('/join', { game: 'coinflip' }));
+
+    const extraJoin = await room.fetch(post('/join', { game: 'coinflip' }));
+    expect(extraJoin.status).toBe(409);
+    expect(await extraJoin.json()).toMatchObject({ error: expect.stringContaining('two players') });
+  });
+
   it('creates named public Tic-tac-toe rooms with profile names', async () => {
     const ctx = createContext();
     const directoryRequests = [];
@@ -540,5 +632,316 @@ describe('ArcadeGameRoom', () => {
     }));
     expect(socket.send).toHaveBeenCalledWith(expect.stringContaining('not valid'));
     expect((await ctx.storage.get('room')).players[0].score).toBe(125);
+  });
+
+  it('stores room chat separately from game messages for online games', async () => {
+    const arcadeContext = createContext();
+    const arcadeRoom = new ArcadeGameRoom(arcadeContext);
+    const created = await arcadeRoom.fetch(post('/create', { game: 'snake', username: 'Alice' }));
+    const { token } = await created.json();
+    let arcadeAttachment = { token };
+    const arcadeSocket = {
+      readyState: 1,
+      deserializeAttachment: () => arcadeAttachment,
+      serializeAttachment: (value) => { arcadeAttachment = value; },
+      send: vi.fn(),
+    };
+    arcadeContext.sockets.push(arcadeSocket);
+    await arcadeRoom.webSocketMessage(arcadeSocket, JSON.stringify({
+      type: 'chat',
+      text: 'hello\u0000 room',
+    }));
+    expect(JSON.parse(arcadeSocket.send.mock.calls.at(-1)[0]).chatMessages).toMatchObject([
+      { username: 'Alice', text: 'hello room' },
+    ]);
+
+    const ticTacToeContext = createContext();
+    const ticTacToeRoom = new TicTacToeRoom(ticTacToeContext);
+    const ticTacToeCreated = await ticTacToeRoom.fetch(post('/create', {
+      roomName: 'Test room',
+      visibility: 'private',
+      username: 'Bob',
+    }));
+    const player = await ticTacToeCreated.json();
+    let ticTacToeAttachment = { mark: 'X', token: player.token };
+    const ticTacToeSocket = {
+      readyState: 1,
+      deserializeAttachment: () => ticTacToeAttachment,
+      serializeAttachment: (value) => { ticTacToeAttachment = value; },
+      send: vi.fn(),
+    };
+    ticTacToeContext.sockets.push(ticTacToeSocket);
+    await ticTacToeRoom.webSocketMessage(ticTacToeSocket, JSON.stringify({
+      type: 'chat',
+      text: 'hello friend',
+    }));
+    expect(JSON.parse(ticTacToeSocket.send.mock.calls.at(-1)[0]).chatMessages).toMatchObject([
+      { username: 'Bob', text: 'hello friend' },
+    ]);
+  });
+});
+
+describe('ArcadeChatRoom', () => {
+  function createChatRoomContext(adminIds = new Set()) {
+    const ctx = createContext();
+    const globalBans = new Set();
+    const directory = {
+      fetch: vi.fn(async (request) => {
+        const url = new URL(request.url);
+        if (url.pathname === '/chat/admin/check' || url.pathname === '/chat/admin/ban-check') {
+          const body = await request.json();
+          return url.pathname.endsWith('ban-check')
+            ? Response.json({ isBanned: globalBans.has(body.profileId) })
+            : Response.json({ isAdmin: adminIds.has(body.profileId) });
+        }
+        if (url.pathname === '/chat/admin/global-ban') {
+          const body = await request.json();
+          globalBans.add(body.targetProfileId);
+          return Response.json({ success: true });
+        }
+        return Response.json({ success: true });
+      }),
+    };
+    const env = {
+      ARCADE_DIRECTORY: {
+        idFromName: vi.fn(() => 'directory'),
+        get: vi.fn(() => directory),
+      },
+    };
+    return { ctx, directory, globalBans, room: new ArcadeChatRoom(ctx, env) };
+  }
+
+  it('keeps only the latest 100 sanitized messages and rate-limits each socket', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+      const { ctx, room } = createChatRoomContext();
+      const ownerId = crypto.randomUUID();
+      const created = await room.fetch(post('/create', {
+        code: 'ABCDEFG',
+        name: 'Chat room',
+        ownerId,
+        owner: 'Player One',
+        visibility: 'public',
+      }));
+      expect(created.status).toBe(201);
+
+      let attachment = {
+        profileId: ownerId,
+        username: 'Player One',
+        isAdmin: false,
+        lastMessageAt: 0,
+      };
+      const socket = {
+        readyState: 1,
+        deserializeAttachment: () => attachment,
+        serializeAttachment: (value) => { attachment = value; },
+        send: vi.fn(),
+      };
+      ctx.sockets.push(socket);
+
+      for (let index = 0; index < 101; index += 1) {
+        vi.advanceTimersByTime(701);
+        await room.webSocketMessage(socket, JSON.stringify({
+          type: 'chat',
+          text: `message ${index}\u0000`,
+        }));
+      }
+
+      const stored = await ctx.storage.get('chat-room');
+      expect(stored.messages).toHaveLength(100);
+      expect(stored.messages[0].text).toBe('message 1');
+      expect(stored.messages.at(-1).text).toBe('message 100');
+      expect(stored.messages[0].text).not.toContain('\u0000');
+
+      await room.webSocketMessage(socket, JSON.stringify({ type: 'chat', text: 'too soon' }));
+      expect((await ctx.storage.get('chat-room')).messages).toHaveLength(100);
+      expect(socket.send).toHaveBeenCalledWith(expect.stringContaining('wait a moment'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets admins moderate without imposing a chat member cap, while hosts control room settings only', async () => {
+    const ownerId = crypto.randomUUID();
+    const adminId = crypto.randomUUID();
+    const { ctx, room } = createChatRoomContext(new Set([adminId]));
+    await room.fetch(post('/create', {
+      code: 'BCDEFGH',
+      name: 'Busy room',
+      ownerId,
+      owner: 'Owner',
+      visibility: 'private',
+    }));
+
+    const sockets = Array.from({ length: 12 }, (_, index) => {
+      const attachment = {
+        profileId: index === 0 ? ownerId : index === 1 ? adminId : crypto.randomUUID(),
+        username: `Player${index}`,
+        isAdmin: index === 1,
+      };
+      return {
+        readyState: 1,
+        deserializeAttachment: () => attachment,
+        send: vi.fn(),
+        close: vi.fn(),
+      };
+    });
+    ctx.sockets.push(...sockets);
+    await room.broadcast();
+    const ownerState = JSON.parse(sockets[0].send.mock.calls.at(-1)[0]);
+    expect(ownerState.members).toHaveLength(12);
+    expect(ownerState.isOwner).toBe(true);
+    expect(ownerState.isAdmin).toBe(false);
+    expect(JSON.parse(sockets[1].send.mock.calls.at(-1)[0]).isAdmin).toBe(true);
+
+    const targetId = sockets[2].deserializeAttachment().profileId;
+    await room.webSocketMessage(sockets[0], JSON.stringify({
+      type: 'manage',
+      action: 'update-room',
+      name: 'A better room',
+      visibility: 'public',
+    }));
+    await room.webSocketMessage(sockets[0], JSON.stringify({
+      type: 'manage',
+      action: 'lock',
+      locked: true,
+    }));
+    expect(await ctx.storage.get('chat-room')).toMatchObject({
+      name: 'A better room',
+      visibility: 'public',
+      locked: true,
+    });
+
+    await room.webSocketMessage(sockets[0], JSON.stringify({
+      type: 'manage',
+      action: 'kick',
+      targetProfileId: targetId,
+    }));
+    expect(sockets[2].close).not.toHaveBeenCalled();
+
+    const denied = await room.fetch(post('/kick', {
+      actorProfileId: ownerId,
+      targetProfileId: targetId,
+    }));
+    expect(denied.status).toBe(403);
+
+    const kicked = await room.fetch(post('/kick', { actorProfileId: adminId, targetProfileId: targetId }));
+    expect(kicked.status).toBe(200);
+    expect(sockets[2].close).toHaveBeenCalledWith(4003, 'Removed from this chat room');
+  });
+
+  it('lets admins delete messages, mute members, and issue chat-wide bans', async () => {
+    const adminId = crypto.randomUUID();
+    const targetId = crypto.randomUUID();
+    const { ctx, room, globalBans } = createChatRoomContext(new Set([adminId]));
+    await room.fetch(post('/create', {
+      code: 'CDEFGHJ',
+      name: 'Moderated room',
+      ownerId: crypto.randomUUID(),
+      owner: 'Host',
+      visibility: 'public',
+    }));
+    const sockets = [adminId, targetId].map((profileId, index) => {
+      const attachment = { profileId, username: index === 0 ? 'Admin' : 'Member', isAdmin: index === 0, lastMessageAt: 0 };
+      return {
+        readyState: 1,
+        deserializeAttachment: () => attachment,
+        serializeAttachment: vi.fn(),
+        send: vi.fn(),
+        close: vi.fn(),
+      };
+    });
+    ctx.sockets.push(...sockets);
+    await ctx.storage.put('chat-room', {
+      ...(await ctx.storage.get('chat-room')),
+      messages: [{ id: 'message-1', username: 'Member', text: 'remove me', createdAt: Date.now() }],
+    });
+
+    await room.webSocketMessage(sockets[0], JSON.stringify({
+      type: 'manage',
+      action: 'delete-message',
+      messageId: 'message-1',
+    }));
+    expect((await ctx.storage.get('chat-room')).messages).toEqual([]);
+
+    await room.webSocketMessage(sockets[0], JSON.stringify({
+      type: 'manage',
+      action: 'mute',
+      targetProfileId: targetId,
+    }));
+    await room.webSocketMessage(sockets[1], JSON.stringify({ type: 'chat', text: 'muted message' }));
+    expect((await ctx.storage.get('chat-room')).messages).toEqual([]);
+    expect(sockets[1].send).toHaveBeenCalledWith(expect.stringContaining('muted'));
+    await room.webSocketMessage(sockets[0], JSON.stringify({
+      type: 'manage',
+      action: 'unmute',
+      targetProfileId: targetId,
+    }));
+
+    await room.webSocketMessage(sockets[0], JSON.stringify({
+      type: 'manage',
+      action: 'ban',
+      targetProfileId: targetId,
+    }));
+    expect(await ctx.storage.get('chat-room')).toMatchObject({
+      bannedUsers: [{ profileId: targetId, username: 'Member' }],
+    });
+    await room.webSocketMessage(sockets[0], JSON.stringify({
+      type: 'manage',
+      action: 'unban',
+      targetProfileId: targetId,
+    }));
+    expect((await ctx.storage.get('chat-room')).bannedUsers).toEqual([]);
+
+    await room.webSocketMessage(sockets[0], JSON.stringify({
+      type: 'manage',
+      action: 'global-ban',
+      targetProfileId: targetId,
+      targetUsername: 'Member',
+    }));
+    expect(globalBans.has(targetId)).toBe(true);
+    expect(sockets[1].close).toHaveBeenCalledWith(4003, 'Banned from Arcade chat');
+    await room.webSocketMessage(sockets[1], JSON.stringify({ type: 'chat', text: 'still banned' }));
+    expect((await ctx.storage.get('chat-room')).messages).toEqual([]);
+  });
+
+  it('lets a host transfer ownership and close the room without becoming an admin', async () => {
+    const hostId = crypto.randomUUID();
+    const newHostId = crypto.randomUUID();
+    const { ctx, room } = createChatRoomContext();
+    await room.fetch(post('/create', {
+      code: 'DEFGHJK',
+      name: 'Host room',
+      ownerId: hostId,
+      owner: 'Host',
+      visibility: 'public',
+    }));
+    const sockets = [hostId, newHostId].map((profileId, index) => {
+      const attachment = { profileId, username: index === 0 ? 'Host' : 'NewHost', isAdmin: false };
+      return {
+        readyState: 1,
+        deserializeAttachment: () => attachment,
+        send: vi.fn(),
+        close: vi.fn(),
+      };
+    });
+    ctx.sockets.push(...sockets);
+
+    await room.webSocketMessage(sockets[0], JSON.stringify({
+      type: 'manage',
+      action: 'transfer-host',
+      targetProfileId: newHostId,
+    }));
+    expect(await ctx.storage.get('chat-room')).toMatchObject({
+      ownerId: newHostId,
+      owner: 'NewHost',
+    });
+    await room.webSocketMessage(sockets[1], JSON.stringify({
+      type: 'manage',
+      action: 'close-room',
+    }));
+    expect(await ctx.storage.get('chat-room')).toBeUndefined();
+    expect(sockets.every((socket) => socket.close.mock.calls[0]?.[0] === 4004)).toBe(true);
   });
 });

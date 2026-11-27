@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useArcadeProfile } from './ArcadeProfileContext.js';
+import RoomChat from './RoomChat.jsx';
 
 const DIRECTIONS = {
   ArrowUp: { x: 0, y: -1 },
@@ -128,6 +129,10 @@ export default function TerritoryOnline({ onBack }) {
   useEffect(() => {
     if (!room) return undefined;
     const onKeyDown = (event) => {
+      if (
+        event.target instanceof HTMLElement
+        && event.target.closest('input, textarea, select, [contenteditable="true"]')
+      ) return;
       const direction = DIRECTIONS[event.key] || DIRECTIONS[event.key.toLowerCase()];
       if (!direction) return;
       event.preventDefault();
@@ -600,6 +605,11 @@ export default function TerritoryOnline({ onBack }) {
         <button type="button" className="arcade-button" onClick={() => connectToRoom(room)}>Reconnect</button>
         <button type="button" className="arcade-quiet-button" onClick={leaveRoom}>Leave room</button>
       </div>
+      <RoomChat
+        socketRef={socketRef}
+        messages={snapshot?.chatMessages}
+        connected={Boolean(myPlayer?.connected)}
+      />
     </section>
   );
 }

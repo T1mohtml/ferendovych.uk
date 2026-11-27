@@ -4,7 +4,7 @@ export { ArcadeDirectory };
 
 const ROOM_KEY = 'room';
 const ROOM_TTL = 24 * 60 * 60 * 1000;
-const ARCADE_GAMES = new Set(['territory', 'snake', 'tetris', 'space', 'runner', 'pulse', 'voxel-shooter']);
+const ARCADE_GAMES = new Set(['territory', 'snake', 'tetris', 'space', 'runner', 'pulse', 'voxel-shooter', 'coinflip']);
 const MAX_PLAYERS = 10;
 const MAX_TEAMS = 10;
 const TERRITORY_SIZES = {
@@ -13,6 +13,12 @@ const TERRITORY_SIZES = {
 };
 const MIN_TERRITORY_DIMENSION = 100;
 const MAX_TERRITORY_DIMENSION = 500;
+const MAX_COINFLIP_TARGET_SCORE = 100;
+const CHAT_ROOM_TTL = 30 * 24 * 60 * 60 * 1000;
+const CHAT_MESSAGE_LIMIT = 100;
+const CHAT_MESSAGE_INTERVAL = 700;
+const CHAT_ROOM_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{7}$/;
+const CHAT_PROFILE_ID_PATTERN = /^[0-9a-f-]{36}$/i;
 const TERRITORY_SPAWNS = [
   { x: 10, y: 10 },
   { x: 89, y: 89 },
@@ -46,6 +52,48 @@ function jsonResponse(body, status = 200) {
     status,
     headers: { 'Cache-Control': 'no-store' },
   });
+}
+
+function sanitizeChatText(value) {
+  return Array.from(value, (character) => character.codePointAt(0))
+    .filter((codePoint) => !(
+      codePoint <= 8
+      || codePoint === 11
+      || codePoint === 12
+      || (codePoint >= 14 && codePoint <= 31)
+      || codePoint === 127
+    ))
+    .map((codePoint) => String.fromCodePoint(codePoint))
+    .join('')
+    .trim();
+}
+
+function addRoomChatMessage(room, socket, username, payload) {
+  if (payload.text.length > 1_000) {
+    socket.send(JSON.stringify({ type: 'error', message: 'Messages must be between 1 and 500 characters.' }));
+    return false;
+  }
+  const text = sanitizeChatText(payload.text);
+  if (!text || text.length > 500) {
+    socket.send(JSON.stringify({ type: 'error', message: 'Messages must be between 1 and 500 characters.' }));
+    return false;
+  }
+
+  const attachment = socket.deserializeAttachment() || {};
+  const now = Date.now();
+  if (now - (attachment.lastChatAt || 0) < CHAT_MESSAGE_INTERVAL) {
+    socket.send(JSON.stringify({ type: 'error', message: 'Please wait a moment before sending another message.' }));
+    return false;
+  }
+  attachment.lastChatAt = now;
+  socket.serializeAttachment(attachment);
+  room.chatMessages = [...(room.chatMessages || []), {
+    id: crypto.randomUUID(),
+    username,
+    text,
+    createdAt: now,
+  }].slice(-CHAT_MESSAGE_LIMIT);
+  return true;
 }
 
 function findWinner(board) {
@@ -418,6 +466,7 @@ export class TicTacToeRoom {
         status: 'waiting',
         turn: 'X',
         winner: null,
+        chatMessages: [],
       };
 
       await this.ctx.storage.put(ROOM_KEY, room);
@@ -482,6 +531,18 @@ export class TicTacToeRoom {
       payload = JSON.parse(typeof message === 'string' ? message : new TextDecoder().decode(message));
     } catch {
       socket.send(JSON.stringify({ type: 'error', message: 'That move could not be understood.' }));
+      return;
+    }
+
+    if (payload?.type === 'chat' && typeof payload.text === 'string') {
+      const attachment = socket.deserializeAttachment();
+      const room = await this.ctx.storage.get(ROOM_KEY);
+      const mark = room && attachment ? findPlayerMark(room, attachment.token) : null;
+      if (!room || !mark || mark !== attachment.mark) return;
+      if (addRoomChatMessage(room, socket, room.names?.[mark] || `Player ${mark}`, payload)) {
+        await this.ctx.storage.put(ROOM_KEY, room);
+        await this.broadcast();
+      }
       return;
     }
 
@@ -577,6 +638,7 @@ export class TicTacToeRoom {
       rematchVotes: room.rematchVotes || { X: false, O: false },
       names: room.names,
       roomName: room.name,
+      chatMessages: room.chatMessages || [],
     });
 
     for (const socket of sockets) socket.send(message);
@@ -614,7 +676,8 @@ export class ArcadeGameRoom {
         onlineCount: room.players.filter((player) => (
           !player.bot && connectedTokens.has(player.token)
         )).length,
-        maxPlayers: MAX_PLAYERS,
+        maxPlayers: room.game === 'coinflip' ? 2 : MAX_PLAYERS,
+        targetScore: room.targetScore,
         mapWidth: room.territory?.width,
         mapHeight: room.territory?.height,
         createdAt: room.createdAt,
@@ -640,6 +703,16 @@ export class ArcadeGameRoom {
 
       if (!ARCADE_GAMES.has(body?.game)) {
         return jsonResponse({ error: 'Choose a supported multiplayer game.' }, 400);
+      }
+
+      const targetScore = body.game === 'coinflip' ? body.targetScore : undefined;
+      if (
+        body.game === 'coinflip'
+        && (!Number.isInteger(targetScore) || targetScore < 1 || targetScore > MAX_COINFLIP_TARGET_SCORE)
+      ) {
+        return jsonResponse({
+          error: `Choose a Coin Flip target between 1 and ${MAX_COINFLIP_TARGET_SCORE} points.`,
+        }, 400);
       }
 
       const botCount = body.game === 'territory' ? body.botCount ?? 0 : 0;
@@ -703,6 +776,7 @@ export class ArcadeGameRoom {
         kills: 0,
         deaths: 0,
         rematchVote: false,
+        guess: null,
         ...spawnPoint(0),
         yaw: Math.PI,
         pitch: 0,
@@ -738,12 +812,20 @@ export class ArcadeGameRoom {
         name: roomName,
         visibility: body.visibility === 'private' ? 'private' : 'public',
         game: body.game,
+        targetScore,
+        roundNumber: 0,
+        lastFlip: null,
+        lastGuesses: null,
+        rematchVotes: {},
         mapSize,
         mapWidth,
         mapHeight,
         mode,
         teamCount,
         players,
+        chatMessages: [],
+        finished: false,
+        winner: null,
         createdAt: now,
         expiresAt: now + ROOM_TTL,
         lastTickAt: now,
@@ -756,6 +838,7 @@ export class ArcadeGameRoom {
         token,
         playerId: players[0].id,
         game: room.game,
+        targetScore: room.targetScore,
         mapSize: room.mapSize,
         mapWidth: room.mapWidth,
         mapHeight: room.mapHeight,
@@ -785,8 +868,12 @@ export class ArcadeGameRoom {
       if (body?.game !== room.game) {
         return jsonResponse({ error: 'That invite code is for a different game.' }, 409);
       }
-      if (room.players.length >= MAX_PLAYERS) {
-        return jsonResponse({ error: 'That room is full (10 players and bots maximum).' }, 409);
+      const playerLimit = room.game === 'coinflip' ? 2 : MAX_PLAYERS;
+      if (room.players.length >= playerLimit) {
+        const message = room.game === 'coinflip'
+          ? 'That Coin Flip room already has two players.'
+          : 'That room is full (10 players and bots maximum).';
+        return jsonResponse({ error: message }, 409);
       }
 
       const token = crypto.randomUUID();
@@ -808,6 +895,7 @@ export class ArcadeGameRoom {
         kills: 0,
         deaths: 0,
         rematchVote: false,
+        guess: null,
         ...position,
         yaw: Math.PI,
         pitch: 0,
@@ -827,6 +915,7 @@ export class ArcadeGameRoom {
         token,
         playerId: player.id,
         game: room.game,
+        targetScore: room.targetScore,
         roomName: room.name,
         visibility: room.visibility,
         mode: room.mode,
@@ -880,6 +969,74 @@ export class ArcadeGameRoom {
     if (!player) return;
     initializeRoomTeams(room);
     const now = Date.now();
+
+    if (payload?.type === 'chat' && typeof payload.text === 'string') {
+      if (addRoomChatMessage(room, socket, player.name, payload)) {
+        await this.ctx.storage.put(ROOM_KEY, room);
+        await this.broadcast();
+      }
+      return;
+    }
+
+    if (payload?.type === 'coinflip-guess') {
+      if (
+        room.game !== 'coinflip'
+        || room.finished
+        || !['heads', 'tails'].includes(payload.guess)
+        || room.players.length !== 2
+      ) {
+        socket.send(JSON.stringify({ type: 'error', message: 'That Coin Flip guess is not available.' }));
+        return;
+      }
+      if (player.guess) {
+        socket.send(JSON.stringify({ type: 'error', message: 'Your guess is already locked for this flip.' }));
+        return;
+      }
+
+      player.guess = payload.guess;
+      if (room.players.every((entry) => entry.guess)) {
+        const guesses = Object.fromEntries(room.players.map((entry) => [entry.id, entry.guess]));
+        room.lastFlip = crypto.getRandomValues(new Uint8Array(1))[0] & 1 ? 'heads' : 'tails';
+        room.lastGuesses = guesses;
+        room.roundNumber += 1;
+        room.players.forEach((entry) => {
+          if (entry.guess === room.lastFlip) entry.score += 1;
+          entry.guess = null;
+        });
+        const winners = room.players.filter((entry) => entry.score >= room.targetScore);
+        if (winners.length > 0) {
+          room.finished = true;
+          room.winner = winners.length === 1 ? winners[0].id : 'draw';
+        }
+      }
+
+      await this.ctx.storage.put(ROOM_KEY, room);
+      await this.broadcast();
+      return;
+    }
+
+    if (payload?.type === 'coinflip-rematch') {
+      if (room.game !== 'coinflip' || !room.finished || room.rematchVotes[player.id]) {
+        socket.send(JSON.stringify({ type: 'error', message: 'A Coin Flip rematch is not available yet.' }));
+        return;
+      }
+      room.rematchVotes[player.id] = true;
+      if (room.players.every((entry) => room.rematchVotes[entry.id])) {
+        room.players.forEach((entry) => {
+          entry.score = 0;
+          entry.guess = null;
+        });
+        room.finished = false;
+        room.winner = null;
+        room.roundNumber = 0;
+        room.lastFlip = null;
+        room.lastGuesses = null;
+        room.rematchVotes = {};
+      }
+      await this.ctx.storage.put(ROOM_KEY, room);
+      await this.broadcast();
+      return;
+    }
 
     if (payload?.type === 'territory-move') {
       if (room.game === 'territory') room.territory.delta = [];
@@ -1175,6 +1332,7 @@ export class ArcadeGameRoom {
       kills: player.kills,
       deaths: player.deaths,
       rematchVote: Boolean(player.rematchVote),
+      hasGuessed: Boolean(player.guess),
       territoryX: player.territoryX,
       territoryY: player.territoryY,
       territoryTrail: player.territoryTrail,
@@ -1189,9 +1347,15 @@ export class ArcadeGameRoom {
       mode: room.mode,
       teamCount: room.teamCount,
       teamScores: getTeamScores(room.players, room.teamCount),
+      targetScore: room.targetScore,
+      roundNumber: room.roundNumber,
+      lastFlip: room.lastFlip,
+      lastGuesses: room.lastGuesses,
+      rematchVotes: room.rematchVotes,
       finished: Boolean(room.finished),
       winner: room.winner || null,
       players,
+      chatMessages: room.chatMessages || [],
     };
     for (const socket of sockets) {
       if (room.game === 'territory' && room.territory) {
@@ -1214,6 +1378,491 @@ export class ArcadeGameRoom {
       } else {
         socket.send(JSON.stringify(state));
       }
+    }
+  }
+}
+
+export class ArcadeChatRoom {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+  }
+
+  getDirectory() {
+    if (!this.env?.ARCADE_DIRECTORY) throw new Error('The arcade directory binding is missing.');
+    return this.env.ARCADE_DIRECTORY.get(
+      this.env.ARCADE_DIRECTORY.idFromName('arcade-directory'),
+    );
+  }
+
+  async syncDirectory(room) {
+    const directory = this.getDirectory();
+    const response = await directory.fetch(new Request('https://directory/chat/room', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code: room.code,
+        name: room.name,
+        ownerId: room.ownerId,
+        owner: room.owner,
+        visibility: room.visibility,
+        onlineCount: new Set(this.ctx.getWebSockets()
+          .filter((socket) => socket.readyState === 1)
+          .map((socket) => socket.deserializeAttachment()?.profileId)).size,
+        createdAt: room.createdAt,
+        expiresAt: room.expiresAt,
+      }),
+    }));
+    if (!response.ok) throw new Error('The chat directory rejected the room update.');
+  }
+
+  async isChatAdmin(profileId) {
+    const directory = this.getDirectory();
+    const response = await directory.fetch(new Request('https://directory/chat/admin/check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileId }),
+    }));
+    if (!response.ok) throw new Error('Could not verify chat administrator access.');
+    return (await response.json()).isAdmin === true;
+  }
+
+  async isGloballyBanned(profileId) {
+    const directory = this.getDirectory();
+    const response = await directory.fetch(new Request('https://directory/chat/admin/ban-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileId }),
+    }));
+    if (!response.ok) throw new Error('Could not verify Arcade chat ban status.');
+    return (await response.json()).isBanned === true;
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+
+    if (request.method === 'POST' && url.pathname === '/create') {
+      const existing = await this.ctx.storage.get('chat-room');
+      if (existing) return jsonResponse({ error: 'That chat code is already in use.' }, 409);
+
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: 'Send a valid chat room setup.' }, 400);
+      }
+
+      if (
+        !CHAT_ROOM_CODE_PATTERN.test(body?.code || '')
+        || typeof body.name !== 'string'
+        || body.name.trim().length < 2
+        || body.name.trim().length > 32
+        || !CHAT_PROFILE_ID_PATTERN.test(body.ownerId || '')
+        || typeof body.owner !== 'string'
+        || body.owner.trim().length < 2
+        || body.owner.trim().length > 18
+        || !['public', 'private'].includes(body.visibility)
+      ) {
+        return jsonResponse({ error: 'That chat room setup is not valid.' }, 400);
+      }
+
+      const now = Date.now();
+      const room = {
+        code: body.code,
+        name: body.name.trim(),
+        ownerId: body.ownerId,
+        owner: body.owner.trim(),
+        visibility: body.visibility,
+        locked: false,
+        createdAt: now,
+        updatedAt: now,
+        expiresAt: now + CHAT_ROOM_TTL,
+        messages: [],
+        bannedUsers: [],
+        mutedUsers: [],
+      };
+      await this.ctx.storage.put('chat-room', room);
+      await this.ctx.storage.setAlarm(room.expiresAt);
+      await this.syncDirectory(room);
+      return jsonResponse({ room: this.publicRoom(room) }, 201);
+    }
+
+    if (request.method === 'GET' && url.pathname === '/ws') {
+      if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+        return jsonResponse({ error: 'A WebSocket connection is required.' }, 426);
+      }
+
+      const profileId = url.searchParams.get('profileId') || '';
+      const username = url.searchParams.get('username') || '';
+      const room = await this.ctx.storage.get('chat-room');
+      if (!room || room.expiresAt <= Date.now()) {
+        return jsonResponse({ error: 'Chat room not found.' }, 404);
+      }
+      if (
+        !CHAT_PROFILE_ID_PATTERN.test(profileId)
+        || username.length < 2
+        || username.length > 18
+      ) {
+        return jsonResponse({ error: 'A valid Arcade profile is required.' }, 401);
+      }
+      const isAdmin = await this.isChatAdmin(profileId);
+      if (await this.isGloballyBanned(profileId)) {
+        return jsonResponse({ error: 'You are banned from Arcade chat.' }, 403);
+      }
+      if (
+        (room.bannedUsers || []).some((entry) => entry.profileId === profileId)
+        || (room.kickedUsers || []).includes(profileId)
+      ) {
+        return jsonResponse({ error: 'You are banned from this chat room.' }, 403);
+      }
+      if (room.locked && profileId !== room.ownerId && !isAdmin) {
+        return jsonResponse({ error: 'This chat room is locked by its host.' }, 403);
+      }
+      room.bannedUsers ||= [];
+      room.mutedUsers ||= [];
+      const pair = new globalThis.WebSocketPair();
+      const client = pair[0];
+      const server = pair[1];
+      this.ctx.acceptWebSocket(server);
+      server.serializeAttachment({ profileId, username, isAdmin, lastMessageAt: 0 });
+
+      room.updatedAt = Date.now();
+      room.expiresAt = room.updatedAt + CHAT_ROOM_TTL;
+      await this.ctx.storage.put('chat-room', room);
+      await this.ctx.storage.setAlarm(room.expiresAt);
+      await this.broadcast();
+      await this.syncDirectory(room);
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    if (request.method === 'POST' && url.pathname === '/kick') {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: 'Send a valid kick request.' }, 400);
+      }
+      const room = await this.ctx.storage.get('chat-room');
+      if (!room) return jsonResponse({ error: 'Chat room not found.' }, 404);
+      const kicked = await this.kickProfile(room, body?.actorProfileId, body?.targetProfileId);
+      if (!kicked.success) return jsonResponse({ error: kicked.error }, kicked.status);
+      return jsonResponse({ success: true });
+    }
+
+    return jsonResponse({ error: 'Not found.' }, 404);
+  }
+
+  publicRoom(room) {
+    return {
+      code: room.code,
+      name: room.name,
+      owner: room.owner,
+      visibility: room.visibility,
+      locked: room.locked === true,
+      createdAt: room.createdAt,
+      expiresAt: room.expiresAt,
+    };
+  }
+
+  async kickProfile(room, actorProfileId, targetProfileId) {
+    return this.manageRoom(room, actorProfileId, 'kick', { targetProfileId });
+  }
+
+  async manageRoom(room, actorProfileId, action, details = {}) {
+    if (!CHAT_PROFILE_ID_PATTERN.test(actorProfileId || '')) {
+      return { success: false, status: 400, error: 'A valid Arcade profile is required.' };
+    }
+
+    const isAdmin = await this.isChatAdmin(actorProfileId);
+    const isHost = room.ownerId === actorProfileId;
+    const canManageRoom = isAdmin || isHost;
+    if (!canManageRoom) {
+      return { success: false, status: 403, error: 'Room host or chat administrator access is required.' };
+    }
+
+    const targetProfileId = details.targetProfileId;
+    if (['kick', 'ban', 'unban', 'mute', 'unmute', 'global-ban'].includes(action)) {
+      if (!CHAT_PROFILE_ID_PATTERN.test(targetProfileId || '') || targetProfileId === actorProfileId) {
+        return { success: false, status: 400, error: 'Choose another valid Arcade profile.' };
+      }
+      if (!isAdmin) {
+        return { success: false, status: 403, error: 'Chat administrator access is required for member moderation.' };
+      }
+    }
+
+    if (action === 'delete-message') {
+      if (!isAdmin || typeof details.messageId !== 'string' || details.messageId.length > 64) {
+        return { success: false, status: 403, error: 'Chat administrator access is required to delete messages.' };
+      }
+      const messages = room.messages || [];
+      const remaining = messages.filter((message) => message.id !== details.messageId);
+      if (remaining.length === messages.length) {
+        return { success: false, status: 404, error: 'That message is no longer in the room.' };
+      }
+      room.messages = remaining;
+    } else if (action === 'kick' || action === 'ban' || action === 'global-ban') {
+      if (action === 'global-ban') {
+        const target = this.ctx.getWebSockets()
+          .find((socket) => socket.deserializeAttachment()?.profileId === targetProfileId);
+        const response = await this.getDirectory().fetch(new Request('https://directory/chat/admin/global-ban', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            profileId: actorProfileId,
+            username: '',
+            targetProfileId,
+            targetUsername: details.targetUsername || target?.deserializeAttachment()?.username,
+          }),
+        }));
+        if (!response.ok) {
+          const result = await response.json();
+          return { success: false, status: response.status, error: result.error || 'Could not ban this profile.' };
+        }
+      } else if (action === 'ban') {
+        const target = this.ctx.getWebSockets()
+          .find((socket) => socket.deserializeAttachment()?.profileId === targetProfileId);
+        if (!target) return { success: false, status: 404, error: 'That member is no longer in this room.' };
+        room.bannedUsers = [...(room.bannedUsers || []).filter((entry) => entry.profileId !== targetProfileId), {
+          profileId: targetProfileId,
+          username: target.deserializeAttachment()?.username || 'Arcade member',
+          bannedAt: Date.now(),
+          bannedBy: actorProfileId,
+        }];
+      } else if (!this.ctx.getWebSockets().some((socket) => (
+        socket.readyState === 1 && socket.deserializeAttachment()?.profileId === targetProfileId
+      ))) {
+        return { success: false, status: 404, error: 'That member is no longer in this room.' };
+      }
+
+      const targets = this.ctx.getWebSockets().filter((socket) => (
+        socket.readyState === 1
+        && socket.deserializeAttachment()?.profileId === targetProfileId
+      ));
+      for (const socket of targets) socket.close(4003, action === 'ban' || action === 'global-ban'
+        ? 'Banned from Arcade chat'
+        : 'Removed from this chat room');
+    } else if (action === 'unban') {
+      room.bannedUsers = (room.bannedUsers || []).filter((entry) => entry.profileId !== targetProfileId);
+      room.kickedUsers = (room.kickedUsers || []).filter((profileId) => profileId !== targetProfileId);
+    } else if (action === 'mute' || action === 'unmute') {
+      if (!this.ctx.getWebSockets().some((socket) => (
+        socket.readyState === 1 && socket.deserializeAttachment()?.profileId === targetProfileId
+      ))) {
+        return { success: false, status: 404, error: 'That member is no longer in this room.' };
+      }
+      const target = this.ctx.getWebSockets()
+        .find((socket) => socket.deserializeAttachment()?.profileId === targetProfileId);
+      room.mutedUsers = (room.mutedUsers || []).filter((entry) => entry.profileId !== targetProfileId);
+      if (action === 'mute') {
+        room.mutedUsers.push({
+          profileId: targetProfileId,
+          username: target.deserializeAttachment()?.username || 'Arcade member',
+          mutedAt: Date.now(),
+        });
+      }
+    } else if (action === 'lock') {
+      if (typeof details.locked !== 'boolean') {
+        return { success: false, status: 400, error: 'Choose whether the room should be locked.' };
+      }
+      room.locked = details.locked;
+    } else if (action === 'update-room') {
+      const name = typeof details.name === 'string' ? details.name.trim() : '';
+      if (name.length < 2 || name.length > 32 || !['public', 'private'].includes(details.visibility)) {
+        return { success: false, status: 400, error: 'Use a room name from 2 to 32 characters and choose a visibility.' };
+      }
+      room.name = name;
+      room.visibility = details.visibility;
+    } else if (action === 'transfer-host') {
+      if (
+        !CHAT_PROFILE_ID_PATTERN.test(targetProfileId || '')
+        || !this.ctx.getWebSockets().some((socket) => (
+          socket.readyState === 1 && socket.deserializeAttachment()?.profileId === targetProfileId
+        ))
+      ) {
+        return { success: false, status: 404, error: 'Choose a member who is currently in this room.' };
+      }
+      room.ownerId = targetProfileId;
+      const newHost = this.ctx.getWebSockets()
+        .find((socket) => socket.deserializeAttachment()?.profileId === targetProfileId)
+        ?.deserializeAttachment();
+      room.owner = newHost?.username || room.owner;
+    } else if (action === 'close-room') {
+      await this.ctx.storage.delete('chat-room');
+      const response = await this.getDirectory().fetch(new Request('https://directory/chat/room/remove', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: room.code }),
+      }));
+      if (!response.ok) throw new Error('The chat directory could not remove the closed room.');
+      for (const socket of this.ctx.getWebSockets()) {
+        if (socket.readyState === 1) socket.close(4004, 'This chat room was closed.');
+      }
+      return { success: true, closed: true };
+    } else if (!['kick', 'ban', 'global-ban', 'delete-message', 'unban', 'mute', 'unmute'].includes(action)) {
+      return { success: false, status: 400, error: 'Choose a supported room action.' };
+    }
+
+    room.updatedAt = Date.now();
+    room.expiresAt = room.updatedAt + CHAT_ROOM_TTL;
+    await this.ctx.storage.put('chat-room', room);
+    await this.ctx.storage.setAlarm(room.expiresAt);
+    await this.broadcast();
+    await this.syncDirectory(room);
+    return { success: true };
+  }
+
+  async webSocketMessage(socket, message) {
+    let payload;
+    try {
+      payload = JSON.parse(typeof message === 'string' ? message : new TextDecoder().decode(message));
+    } catch {
+      socket.send(JSON.stringify({ type: 'error', message: 'That chat message could not be understood.' }));
+      return;
+    }
+
+    const attachment = socket.deserializeAttachment();
+    const room = await this.ctx.storage.get('chat-room');
+    if (!room || !attachment?.profileId) return;
+    if (await this.isGloballyBanned(attachment.profileId)) {
+      socket.close(4003, 'Banned from Arcade chat');
+      return;
+    }
+    if (
+      (room.bannedUsers || []).some((entry) => entry.profileId === attachment.profileId)
+      || (room.kickedUsers || []).includes(attachment.profileId)
+    ) {
+      socket.close(4003, 'Banned from this chat room');
+      return;
+    }
+
+    if (payload?.type === 'kick') {
+      const result = await this.kickProfile(room, attachment.profileId, payload.targetProfileId);
+      if (!result.success) socket.send(JSON.stringify({ type: 'error', message: result.error }));
+      return;
+    }
+
+    if (payload?.type === 'manage') {
+      const result = await this.manageRoom(room, attachment.profileId, payload.action, payload);
+      if (!result.success) socket.send(JSON.stringify({ type: 'error', message: result.error }));
+      return;
+    }
+
+    if (payload?.type !== 'chat' || typeof payload.text !== 'string') {
+      socket.send(JSON.stringify({ type: 'error', message: 'Send a text chat message.' }));
+      return;
+    }
+    if ((room.mutedUsers || []).some((entry) => entry.profileId === attachment.profileId)) {
+      socket.send(JSON.stringify({ type: 'error', message: 'You are muted in this chat room.' }));
+      return;
+    }
+
+    if (payload.text.length > 1_000) {
+      socket.send(JSON.stringify({ type: 'error', message: 'Messages must be between 1 and 500 characters.' }));
+      return;
+    }
+    const text = sanitizeChatText(payload.text);
+    if (!text || text.length > 500) {
+      socket.send(JSON.stringify({ type: 'error', message: 'Messages must be between 1 and 500 characters.' }));
+      return;
+    }
+
+    const now = Date.now();
+    if (now - attachment.lastMessageAt < CHAT_MESSAGE_INTERVAL) {
+      socket.send(JSON.stringify({ type: 'error', message: 'Please wait a moment before sending another message.' }));
+      return;
+    }
+
+    attachment.lastMessageAt = now;
+    socket.serializeAttachment(attachment);
+    room.messages = [...(room.messages || []), {
+      id: crypto.randomUUID(),
+      username: attachment.username,
+      text,
+      createdAt: now,
+    }].slice(-CHAT_MESSAGE_LIMIT);
+    room.updatedAt = now;
+    room.expiresAt = now + CHAT_ROOM_TTL;
+    await this.ctx.storage.put('chat-room', room);
+    await this.ctx.storage.setAlarm(room.expiresAt);
+    await this.broadcast();
+    await this.syncDirectory(room);
+  }
+
+  async webSocketClose(socket, code, reason) {
+    if (code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code)) {
+      socket.close(code, reason);
+    } else {
+      socket.close();
+    }
+    await this.broadcast(socket);
+    const room = await this.ctx.storage.get('chat-room');
+    if (room) await this.syncDirectory(room);
+  }
+
+  async alarm() {
+    const room = await this.ctx.storage.get('chat-room');
+    if (!room) return;
+    if (room.expiresAt > Date.now()) {
+      await this.ctx.storage.setAlarm(room.expiresAt);
+      return;
+    }
+    await this.ctx.storage.delete('chat-room');
+    const directory = this.getDirectory();
+    const response = await directory.fetch(new Request('https://directory/chat/room/remove', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: room.code }),
+    }));
+    if (!response.ok) throw new Error('The chat directory could not remove an expired room.');
+  }
+
+  async broadcast(excludeSocket) {
+    const room = await this.ctx.storage.get('chat-room');
+    if (!room) return;
+
+    const sockets = this.ctx.getWebSockets().filter(
+      (candidate) => candidate !== excludeSocket && candidate.readyState === 1,
+    );
+    const members = new Map();
+    for (const candidate of sockets) {
+      const attachment = candidate.deserializeAttachment();
+      if (attachment?.profileId) {
+        members.set(attachment.profileId, {
+          profileId: attachment.profileId,
+          username: attachment.username,
+          isAdmin: attachment.isAdmin,
+          isOwner: attachment.profileId === room.ownerId,
+        });
+      }
+    }
+    const state = {
+      type: 'state',
+      room: this.publicRoom(room),
+      messages: room.messages || [],
+    };
+    for (const candidate of sockets) {
+      const attachment = candidate.deserializeAttachment();
+      const isAdmin = attachment?.isAdmin === true;
+      const isOwner = attachment?.profileId === room.ownerId;
+      const canManage = isAdmin || isOwner;
+      candidate.send(JSON.stringify({
+        ...state,
+        isAdmin,
+        isOwner,
+        members: [...members.values()].map((member) => (
+          canManage ? member : { username: member.username, isAdmin: member.isAdmin, isOwner: member.isOwner }
+        )),
+        ...(isAdmin ? {
+          bannedMembers: [
+            ...(room.bannedUsers || []),
+            ...(room.kickedUsers || []).map((profileId) => ({
+              profileId,
+              username: 'Formerly kicked member',
+            })),
+          ],
+          mutedMembers: room.mutedUsers || [],
+        } : {}),
+      }));
     }
   }
 }

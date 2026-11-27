@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useArcadeProfile } from './ArcadeProfileContext.js';
+import RoomChat from './RoomChat.jsx';
 
 function getErrorMessage(error) {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
@@ -379,6 +380,13 @@ export default function TicTacToeOnline({ onExit }) {
             <button type="button" className="arcade-quiet-button" onClick={leaveRoom}>Back to modes</button>
           </div>
         </>
+      )}
+      {room && (
+        <RoomChat
+          socketRef={socketRef}
+          messages={game?.chatMessages}
+          connected={Boolean(game?.connected?.[room.mark])}
+        />
       )}
     </section>
   );

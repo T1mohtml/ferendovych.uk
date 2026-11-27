@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useArcadeProfile } from './ArcadeProfileContext.js';
+import RoomChat from './RoomChat.jsx';
 
 function getErrorMessage(error) {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
@@ -442,6 +443,13 @@ export default function OnlineScoreRoom({
             </>
           )}
           {error && <p className="arcade-error" role="alert">{error}</p>}
+          {room && (
+            <RoomChat
+              socketRef={socketRef}
+              messages={snapshot?.chatMessages}
+              connected={Boolean(myPlayer?.connected)}
+            />
+          )}
         </div>
       )}
     </section>

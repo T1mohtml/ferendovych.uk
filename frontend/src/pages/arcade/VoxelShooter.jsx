@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useArcadeProfile } from './ArcadeProfileContext.js';
+import RoomChat from './RoomChat.jsx';
 
 const TEAM_COLORS = [
   '#6cf0d2', '#ff727d', '#ffd166', '#83aaff', '#c693ff',
@@ -835,6 +836,11 @@ export default function VoxelShooter() {
         )}
         <button type="button" className="arcade-quiet-button" onClick={leaveRoom}>Leave arena</button>
       </div>
+      <RoomChat
+        socketRef={socketRef}
+        messages={snapshot?.chatMessages}
+        connected={Boolean(self?.connected)}
+      />
     </section>
   );
 }

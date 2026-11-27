@@ -1,0 +1,221 @@
+{
+  "routes": [
+    {
+      "routePath": "/api/admin-diagnostics",
+      "mountPath": "/api",
+      "method": "GET",
+      "module": [
+        "api/admin-diagnostics.js:onRequestGet"
+      ]
+    },
+    {
+      "routePath": "/api/admin-operations",
+      "mountPath": "/api",
+      "method": "GET",
+      "module": [
+        "api/admin-operations.js:onRequestGet"
+      ]
+    },
+    {
+      "routePath": "/api/admin-settings",
+      "mountPath": "/api",
+      "method": "GET",
+      "module": [
+        "api/admin-settings.js:onRequestGet"
+      ]
+    },
+    {
+      "routePath": "/api/admin-settings",
+      "mountPath": "/api",
+      "method": "POST",
+      "module": [
+        "api/admin-settings.js:onRequestPost"
+      ]
+    },
+    {
+      "routePath": "/api/ban-asn",
+      "mountPath": "/api",
+      "method": "POST",
+      "module": [
+        "api/ban-asn.js:onRequestPost"
+      ]
+    },
+    {
+      "routePath": "/api/ban-ip",
+      "mountPath": "/api",
+      "method": "POST",
+      "module": [
+        "api/ban-ip.js:onRequestPost"
+      ]
+    },
+    {
+      "routePath": "/api/check-ban",
+      "mountPath": "/api",
+      "method": "GET",
+      "module": [
+        "api/check-ban.js:onRequestGet"
+      ]
+    },
+    {
+      "routePath": "/api/delete-all-names",
+      "mountPath": "/api",
+      "method": "POST",
+      "module": [
+        "api/delete-all-names.js:onRequestPost"
+      ]
+    },
+    {
+      "routePath": "/api/delete-name",
+      "mountPath": "/api",
+      "method": "DELETE",
+      "module": [
+        "api/delete-name.js:onRequestDelete"
+      ]
+    },
+    {
+      "routePath": "/api/delete-names-by-ip",
+      "mountPath": "/api",
+      "method": "POST",
+      "module": [
+        "api/delete-names-by-ip.js:onRequestPost"
+      ]
+    },
+    {
+      "routePath": "/api/get-banned-asns",
+      "mountPath": "/api",
+      "method": "GET",
+      "module": [
+        "api/get-banned-asns.js:onRequestGet"
+      ]
+    },
+    {
+      "routePath": "/api/get-banned-ips",
+      "mountPath": "/api",
+      "method": "GET",
+      "module": [
+        "api/get-banned-ips.js:onRequestGet"
+      ]
+    },
+    {
+      "routePath": "/api/get-names",
+      "mountPath": "/api",
+      "method": "GET",
+      "module": [
+        "api/get-names.js:onRequestGet"
+      ]
+    },
+    {
+      "routePath": "/api/leaderboard",
+      "mountPath": "/api",
+      "method": "GET",
+      "module": [
+        "api/leaderboard.js:onRequestGet"
+      ]
+    },
+    {
+      "routePath": "/api/multiplayer",
+      "mountPath": "/api",
+      "method": "GET",
+      "module": [
+        "api/multiplayer.js:onRequestGet"
+      ]
+    },
+    {
+      "routePath": "/api/multiplayer",
+      "mountPath": "/api",
+      "method": "POST",
+      "module": [
+        "api/multiplayer.js:onRequestPost"
+      ]
+    },
+    {
+      "routePath": "/api/photography",
+      "mountPath": "/api",
+      "method": "GET",
+      "module": [
+        "api/photography.js:onRequestGet"
+      ]
+    },
+    {
+      "routePath": "/api/photography",
+      "mountPath": "/api",
+      "method": "POST",
+      "module": [
+        "api/photography.js:onRequestPost"
+      ]
+    },
+    {
+      "routePath": "/api/profile",
+      "mountPath": "/api",
+      "method": "POST",
+      "module": [
+        "api/profile.js:onRequestPost"
+      ]
+    },
+    {
+      "routePath": "/api/rooms",
+      "mountPath": "/api",
+      "method": "GET",
+      "module": [
+        "api/rooms.js:onRequestGet"
+      ]
+    },
+    {
+      "routePath": "/api/score",
+      "mountPath": "/api",
+      "method": "POST",
+      "module": [
+        "api/score.js:onRequestPost"
+      ]
+    },
+    {
+      "routePath": "/api/site-status",
+      "mountPath": "/api",
+      "method": "GET",
+      "module": [
+        "api/site-status.js:onRequestGet"
+      ]
+    },
+    {
+      "routePath": "/api/submit-name",
+      "mountPath": "/api",
+      "method": "POST",
+      "module": [
+        "api/submit-name.js:onRequestPost"
+      ]
+    },
+    {
+      "routePath": "/api/unban-asn",
+      "mountPath": "/api",
+      "method": "POST",
+      "module": [
+        "api/unban-asn.js:onRequestPost"
+      ]
+    },
+    {
+      "routePath": "/api/unban-ip",
+      "mountPath": "/api",
+      "method": "POST",
+      "module": [
+        "api/unban-ip.js:onRequestPost"
+      ]
+    },
+    {
+      "routePath": "/api/verify-admin",
+      "mountPath": "/api",
+      "method": "POST",
+      "module": [
+        "api/verify-admin.js:onRequestPost"
+      ]
+    },
+    {
+      "routePath": "/",
+      "mountPath": "/",
+      "method": "",
+      "middleware": [
+        "_middleware.js:onRequest"
+      ]
+    }
+  ],
+  "baseURL": "/"
+}

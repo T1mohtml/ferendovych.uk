@@ -3,6 +3,8 @@ import './Arcade.css';
 import SnakeGame from './arcade/SnakeGame.jsx';
 import TetrisGame from './arcade/TetrisGame.jsx';
 import TicTacToe from './arcade/TicTacToe.jsx';
+import CoinFlip from './arcade/CoinFlip.jsx';
+import ArcadeChat from './arcade/ArcadeChat.jsx';
 import OnlineScoreRoom from './arcade/OnlineScoreRoom.jsx';
 import ArcadeProfilePanel from './arcade/ArcadeProfile.jsx';
 import { ArcadeProfileProvider } from './arcade/ArcadeProfileContext.js';
@@ -597,7 +599,7 @@ function ArcadeContent() {
       <header className="arcade-header">
         <p className="arcade-eyebrow">AFTER HOURS · SIDE QUESTS</p>
         <h1>Pick a side quest<span>!</span></h1>
-        <p className="arcade-lede">Nine homemade distractions. One screen. Absolutely no productivity.</p>
+        <p className="arcade-lede">Eleven homemade distractions. One screen. Absolutely no productivity.</p>
       </header>
 
       {!unlocked ? (
@@ -634,6 +636,8 @@ function ArcadeContent() {
             </button>
             {activeGame === 'guess' && <GuessingGame />}
             {activeGame === 'tic-tac-toe' && <TicTacToe />}
+            {activeGame === 'coinflip' && <CoinFlip />}
+            {activeGame === 'chat' && <ArcadeChat />}
             {activeGame === 'territory' && <TerritoryGame />}
             {activeGame === 'runner' && <EndlessRunner />}
             {activeGame === 'snake' && <SnakeGame />}
@@ -660,7 +664,7 @@ function ArcadeContent() {
           <ArcadeProfilePanel />
           <section className="arcade-dashboard" aria-label="Game dashboard">
           <p className="arcade-note">
-            Nine tiny worlds, made to waste a spare five minutes. Pick your poison.
+            Ten tiny worlds and one place to hang out, made to waste a spare five minutes. Pick your poison.
           </p>
           <div className="arcade-game-grid">
             <article className="arcade-game-card">
@@ -674,6 +678,12 @@ function ArcadeContent() {
               <h2>Tic-tac-toe</h2>
               <p>Bring a friend, or take your chances against the house bot.</p>
               <button type="button" className="arcade-button" onClick={() => setActiveGame('tic-tac-toe')}>Play</button>
+            </article>
+            <article className="arcade-game-card">
+              <span className="arcade-game-icon" aria-hidden="true">🪙</span>
+              <h2>Coin Flip</h2>
+              <p>Call heads or tails against a bot or a friend. Set the score and flip.</p>
+              <button type="button" className="arcade-button" onClick={() => setActiveGame('coinflip')}>Play</button>
             </article>
             <article className="arcade-game-card">
               <span className="arcade-game-icon" aria-hidden="true">🟩</span>
@@ -716,6 +726,12 @@ function ArcadeContent() {
               <h2>Blockout Arena</h2>
               <p>A blocky online arena shooter. Build a squad or battle everyone.</p>
               <button type="button" className="arcade-button" onClick={() => setActiveGame('voxel-shooter')}>Play</button>
+            </article>
+            <article className="arcade-game-card">
+              <span className="arcade-game-icon" aria-hidden="true">💬</span>
+              <h2>After-hours chat</h2>
+              <p>Find a public room or make a private hangout with friends.</p>
+              <button type="button" className="arcade-button" onClick={() => setActiveGame('chat')}>Join chat</button>
             </article>
           </div>
           </section>

@@ -10,6 +10,7 @@ import Blog from "./pages/Blog.jsx";
 import BlogPost from "./pages/BlogPost.jsx";
 import Photography from "./pages/Photography.jsx";
 import Arcade from "./pages/Arcade.jsx";
+import ArcadeChatAdmin from "./pages/arcade/ArcadeChatAdmin.jsx";
 
 function AppShell({ darkMode, toggleMode }) {
   const location = useLocation();
@@ -105,6 +106,7 @@ function AppShell({ darkMode, toggleMode }) {
         <Route path="/blog/:slug" element={<BlogPost />} />
         <Route path="/photography" element={<Photography />} />
         <Route path="/arcade" element={<Arcade />} />
+        <Route path="/arcade/admin" element={<ArcadeChatAdmin />} />
       </Routes>
     </>
   );

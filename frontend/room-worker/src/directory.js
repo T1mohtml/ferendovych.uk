@@ -3,7 +3,11 @@ const ROOM_TTL = 24 * 60 * 60 * 1000;
 const MAX_PLAYERS = 10;
 const MIN_TERRITORY_DIMENSION = 100;
 const MAX_TERRITORY_DIMENSION = 500;
-const GAMES = new Set(['tictactoe', 'territory', 'snake', 'tetris', 'space', 'runner', 'pulse', 'voxel-shooter']);
+const MAX_CHAT_ADMINS = 2;
+const CHAT_ROOM_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{7}$/;
+const PROFILE_ID_PATTERN = /^[0-9a-f-]{36}$/i;
+const CHAT_ADMIN_INVITE_TTL = 24 * 60 * 60 * 1000;
+const GAMES = new Set(['tictactoe', 'territory', 'snake', 'tetris', 'space', 'runner', 'pulse', 'voxel-shooter', 'coinflip']);
 const encoder = new TextEncoder();
 
 function jsonResponse(body, status = 200) {
@@ -56,6 +60,18 @@ function equalBytes(first, second) {
   return difference === 0;
 }
 
+function randomInviteCode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(18));
+  let binary = '';
+  bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+async function hashInviteCode(code) {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(code));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 function validRoom(room) {
   return room
     && /^[A-HJ-NP-Z2-9]{7}$/.test(room.code)
@@ -80,6 +96,8 @@ function validRoom(room) {
         && Number.isInteger(room.mapHeight)
         && room.mapHeight >= MIN_TERRITORY_DIMENSION
         && room.mapHeight <= MAX_TERRITORY_DIMENSION))
+    && (room.game !== 'coinflip'
+      || (Number.isInteger(room.targetScore) && room.targetScore >= 1 && room.targetScore <= 100))
     && Number.isFinite(room.createdAt)
     && Number.isFinite(room.expiresAt);
 }
@@ -91,6 +109,34 @@ export class ArcadeDirectory {
 
   async fetch(request) {
     const url = new URL(request.url);
+
+    if (request.method === 'GET' && url.pathname === '/chat/rooms') {
+      const entries = await this.ctx.storage.list({ prefix: 'chatroom:' });
+      const now = Date.now();
+      const rooms = [...entries.values()]
+        .filter((room) => room.visibility === 'public' && room.expiresAt > now)
+        .sort((first, second) => second.updatedAt - first.updatedAt)
+        .slice(0, 100)
+        .map((room) => ({
+          code: room.code,
+          name: room.name,
+          owner: room.owner,
+          visibility: room.visibility,
+          onlineCount: room.onlineCount,
+          createdAt: room.createdAt,
+          updatedAt: room.updatedAt,
+          expiresAt: room.expiresAt,
+        }));
+      return jsonResponse({ rooms });
+    }
+
+    if (request.method === 'GET' && url.pathname === '/chat/room') {
+      const code = url.searchParams.get('code')?.toUpperCase() || '';
+      if (!CHAT_ROOM_CODE_PATTERN.test(code)) return jsonResponse({ error: 'That chat code is not valid.' }, 400);
+      const room = await this.ctx.storage.get(`chatroom:${code}`);
+      if (!room || room.expiresAt <= Date.now()) return jsonResponse({ error: 'Chat room not found.' }, 404);
+      return jsonResponse({ room });
+    }
 
     if (request.method === 'GET' && url.pathname === '/rooms') {
       const requestedGame = url.searchParams.get('game');
@@ -134,6 +180,11 @@ export class ArcadeDirectory {
     if (url.pathname === '/logout') return this.logout(body.sessionToken);
     if (url.pathname === '/room') return this.upsertRoom(body);
     if (url.pathname === '/room/remove') return this.removeRoom(body.code);
+    if (url.pathname === '/chat/room') return this.upsertChatRoom(body);
+    if (url.pathname === '/chat/room/remove') return this.removeChatRoom(body.code);
+    if (url.pathname.startsWith('/chat/admin/')) {
+      return this.handleChatAdmin(url.pathname.slice('/chat/admin/'.length), body);
+    }
     if (url.pathname === '/score') return this.updateScore(body);
 
     return jsonResponse({ error: 'Not found.' }, 404);
@@ -268,6 +319,7 @@ export class ArcadeDirectory {
       game: room.game,
       mapWidth: room.mapWidth,
       mapHeight: room.mapHeight,
+      targetScore: room.targetScore,
       mode: room.mode === 'teams' ? 'teams' : 'ffa',
       teamCount: room.mode === 'teams' ? room.teamCount : 0,
       owner: room.owner,
@@ -287,6 +339,192 @@ export class ArcadeDirectory {
     }
     await this.ctx.storage.delete(`room:${code}`);
     return jsonResponse({ success: true });
+  }
+
+  async upsertChatRoom(room) {
+    if (
+      !room
+      || !CHAT_ROOM_CODE_PATTERN.test(room.code)
+      || typeof room.name !== 'string'
+      || room.name.length < 2
+      || room.name.length > 32
+      || !PROFILE_ID_PATTERN.test(room.ownerId)
+      || typeof room.owner !== 'string'
+      || !['public', 'private'].includes(room.visibility)
+      || !Number.isInteger(room.onlineCount)
+      || room.onlineCount < 0
+      || !Number.isFinite(room.createdAt)
+      || !Number.isFinite(room.expiresAt)
+    ) {
+      return jsonResponse({ error: 'That chat room listing is not valid.' }, 400);
+    }
+    await this.ctx.storage.put(`chatroom:${room.code}`, {
+      code: room.code,
+      name: room.name,
+      ownerId: room.ownerId,
+      owner: room.owner,
+      visibility: room.visibility,
+      onlineCount: room.onlineCount,
+      createdAt: room.createdAt,
+      updatedAt: Date.now(),
+      expiresAt: room.expiresAt,
+    });
+    return jsonResponse({ success: true });
+  }
+
+  async removeChatRoom(code) {
+    if (typeof code !== 'string' || !CHAT_ROOM_CODE_PATTERN.test(code)) {
+      return jsonResponse({ error: 'That chat room code is not valid.' }, 400);
+    }
+    await this.ctx.storage.delete(`chatroom:${code}`);
+    return jsonResponse({ success: true });
+  }
+
+  async handleChatAdmin(action, body) {
+    const admins = await this.ctx.storage.list({ prefix: 'chat-admin:' });
+    const adminCount = admins.size;
+    const profileId = body.profileId;
+
+    if (action === 'check') {
+      return jsonResponse({
+        isAdmin: PROFILE_ID_PATTERN.test(profileId || '') && admins.has(`chat-admin:${profileId}`),
+      });
+    }
+
+    if (action === 'ban-check') {
+      return jsonResponse({
+        isBanned: PROFILE_ID_PATTERN.test(profileId || '') && Boolean(await this.ctx.storage.get(`chat-global-ban:${profileId}`)),
+      });
+    }
+
+    if (action === 'status') {
+      const currentAdmin = PROFILE_ID_PATTERN.test(profileId || '')
+        ? admins.get(`chat-admin:${profileId}`)
+        : null;
+      return jsonResponse({
+        initialized: adminCount > 0,
+        isAdmin: Boolean(currentAdmin),
+        isOwner: currentAdmin?.role === 'owner',
+        ...(currentAdmin ? { admins: [...admins.values()] } : {}),
+        ...(currentAdmin
+          ? { globalBans: [...(await this.ctx.storage.list({ prefix: 'chat-global-ban:' })).values()] }
+          : {}),
+      });
+    }
+
+    if (!PROFILE_ID_PATTERN.test(profileId || '') || typeof body.username !== 'string') {
+      return jsonResponse({ error: 'A valid Arcade profile is required.' }, 400);
+    }
+
+    if (action === 'bootstrap') {
+      if (adminCount > 0) return jsonResponse({ error: 'Chat administration has already been initialized.' }, 409);
+      await this.ctx.storage.put(`chat-admin:${profileId}`, {
+        profileId,
+        username: body.username,
+        createdAt: Date.now(),
+        grantedBy: 'site-owner',
+        role: 'owner',
+      });
+      return jsonResponse({ success: true });
+    }
+
+    if (action === 'redeem') {
+      if (admins.has(`chat-admin:${profileId}`)) {
+        return jsonResponse({ error: 'This profile is already a chat administrator.' }, 409);
+      }
+      if (adminCount >= MAX_CHAT_ADMINS) return jsonResponse({ error: 'The chat admin list is full.' }, 409);
+      const code = typeof body.code === 'string' ? body.code.trim() : '';
+      if (code.length < 20 || code.length > 64) return jsonResponse({ error: 'That admin invite code is not valid.' }, 400);
+      const codeHash = await hashInviteCode(code);
+      const inviteKey = `chat-admin-invite:${codeHash}`;
+      const invite = await this.ctx.storage.get(inviteKey);
+      if (!invite || invite.expiresAt <= Date.now()) {
+        if (invite) await this.ctx.storage.delete(inviteKey);
+        return jsonResponse({ error: 'That admin invite code is expired or has already been used.' }, 400);
+      }
+      await this.ctx.storage.put(`chat-admin:${profileId}`, {
+        profileId,
+        username: body.username,
+        createdAt: Date.now(),
+        grantedBy: invite.createdBy,
+        role: 'admin',
+      });
+      await this.ctx.storage.delete(inviteKey);
+      return jsonResponse({ success: true });
+    }
+
+    const currentAdmin = admins.get(`chat-admin:${profileId}`);
+    if (!currentAdmin) {
+      return jsonResponse({ error: 'Chat administrator access is required.' }, 403);
+    }
+
+    if (action === 'list') {
+      return jsonResponse({ admins: [...admins.values()] });
+    }
+
+    if (action === 'invite') {
+      if (currentAdmin.role !== 'owner') {
+        return jsonResponse({ error: 'Only the chat admin owner can invite another administrator.' }, 403);
+      }
+      if (adminCount >= MAX_CHAT_ADMINS) {
+        return jsonResponse({ error: 'The chat admin list is full.' }, 409);
+      }
+      const invitations = await this.ctx.storage.list({ prefix: 'chat-admin-invite:' });
+      const now = Date.now();
+      for (const key of invitations.keys()) await this.ctx.storage.delete(key);
+      const code = randomInviteCode();
+      const codeHash = await hashInviteCode(code);
+      const expiresAt = now + CHAT_ADMIN_INVITE_TTL;
+      await this.ctx.storage.put(`chat-admin-invite:${codeHash}`, {
+        createdBy: profileId,
+        createdAt: now,
+        expiresAt,
+      });
+      return jsonResponse({ code, expiresAt });
+    }
+
+    if (action === 'revoke') {
+      if (currentAdmin.role !== 'owner') {
+        return jsonResponse({ error: 'Only the chat admin owner can remove another administrator.' }, 403);
+      }
+      const targetProfileId = body.targetProfileId;
+      if (!PROFILE_ID_PATTERN.test(targetProfileId || '') || targetProfileId === profileId) {
+        return jsonResponse({ error: 'Choose another valid chat administrator to remove.' }, 400);
+      }
+      if (!admins.has(`chat-admin:${targetProfileId}`)) {
+        return jsonResponse({ error: 'That profile is not a chat administrator.' }, 404);
+      }
+      if (adminCount <= 1) return jsonResponse({ error: 'At least one chat administrator must remain.' }, 409);
+      await this.ctx.storage.delete(`chat-admin:${targetProfileId}`);
+      return jsonResponse({ success: true });
+    }
+
+    if (action === 'global-ban' || action === 'global-unban') {
+      const targetProfileId = body.targetProfileId;
+      if (
+        !PROFILE_ID_PATTERN.test(targetProfileId || '')
+        || (action === 'global-ban' && targetProfileId === profileId)
+      ) {
+        return jsonResponse({ error: 'Choose another valid Arcade profile.' }, 400);
+      }
+      const key = `chat-global-ban:${targetProfileId}`;
+      if (action === 'global-unban') {
+        await this.ctx.storage.delete(key);
+        return jsonResponse({ success: true });
+      }
+      if (typeof body.targetUsername !== 'string' || body.targetUsername.trim().length < 2 || body.targetUsername.trim().length > 18) {
+        return jsonResponse({ error: 'Choose a valid Arcade profile to ban.' }, 400);
+      }
+      await this.ctx.storage.put(key, {
+        profileId: targetProfileId,
+        username: body.targetUsername.trim(),
+        bannedAt: Date.now(),
+        bannedBy: profileId,
+      });
+      return jsonResponse({ success: true });
+    }
+
+    return jsonResponse({ error: 'Choose a supported chat admin action.' }, 400);
   }
 
   async updateScore(body) {
