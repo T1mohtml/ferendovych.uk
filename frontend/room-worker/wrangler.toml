@@ -6,6 +6,14 @@ compatibility_date = "2026-11-27"
 name = "TICTACTOE_ROOMS"
 class_name = "TicTacToeRoom"
 
+[[durable_objects.bindings]]
+name = "ARCADE_ROOMS"
+class_name = "ArcadeGameRoom"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["TicTacToeRoom"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["ArcadeGameRoom"]

@@ -11,3 +11,8 @@ name = "TICTACTOE_ROOMS"
 class_name = "TicTacToeRoom"
 script_name = "ferendovych-uk-game-rooms"
 
+[[durable_objects.bindings]]
+name = "ARCADE_ROOMS"
+class_name = "ArcadeGameRoom"
+script_name = "ferendovych-uk-game-rooms"
+

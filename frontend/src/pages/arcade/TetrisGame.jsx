@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import OnlineScoreRoom from './OnlineScoreRoom.jsx';
 
 const COLUMNS = 10;
 const ROWS = 20;
@@ -183,6 +184,12 @@ export default function TetrisGame() {
         <span>Lines <strong>{game.lines}</strong></span>
         <span>Level <strong>{level}</strong></span>
       </div>
+      <OnlineScoreRoom
+        game="tetris"
+        score={game.score}
+        progress={Math.min(1, game.lines / 40)}
+        finished={game.gameOver}
+      />
       <div className="arcade-tetris-layout">
         <div className="arcade-tetris-board" aria-label="Tetris game board" aria-hidden="true">
           {visibleBoard.flatMap((row, rowIndex) => row.map((color, columnIndex) => (

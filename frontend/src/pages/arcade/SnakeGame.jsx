@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import OnlineScoreRoom from './OnlineScoreRoom.jsx';
 
 const COLUMNS = 20;
 const ROWS = 14;
@@ -125,6 +126,12 @@ export default function SnakeGame() {
         <span className="arcade-score-stamp">{String(game.score).padStart(2, '0')}</span>
       </div>
       <p className="arcade-game-message" aria-live="polite">{status}</p>
+      <OnlineScoreRoom
+        game="snake"
+        score={game.score}
+        progress={Math.min(1, game.score / 20)}
+        finished={game.gameOver}
+      />
       <div className="arcade-snake-board" aria-hidden="true">
         {Array.from({ length: COLUMNS * ROWS }, (_, index) => {
           const x = index % COLUMNS;

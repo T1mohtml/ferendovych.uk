@@ -15,13 +15,13 @@ The React Compiler is not enabled on this template. To add it, see [this documen
 
 If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
 
-## Tic-tac-toe invite rooms
+## Online arcade rooms
 
-Online games use a separate Cloudflare Worker with a Durable Object for each invite room.
+Tic-tac-toe keeps its turn-based rooms. Territory Loop, Snake, Tetris, Star Scrapper, Endless Lane Dodge, and Vector Rush also support invite-code score rooms that sync live standings; players run their own game locally. Territory Loop offers solo, bot-race, and online modes, with up to ten players and bots combined.
 
 For local development, open two terminals in `frontend`:
 
 1. Run `npm run rooms:dev` to start the local room worker.
 2. Run `npm run pages:dev` to build the frontend and start Pages Functions locally.
 
-For the first deployment, run `npm run rooms:deploy` from `frontend` using the same Cloudflare account as the Pages project. In an interactive terminal, authenticate with `npx wrangler login`. Non-interactive environments (including CI or an agent shell) require a `CLOUDFLARE_API_TOKEN` environment variable with permission to deploy Workers; provide it through a secure environment setting, never by committing or sharing the token. Wait for the Worker deployment to succeed, then retry the Pages deployment. The Pages Durable Object binding is configured in `wrangler.toml`; Pages does not deploy the room Worker itself. Deploy the room Worker again when its code or Durable Object migrations change.
+Deploy Worker changes from `frontend` with `npm run rooms:deploy`, using the same Cloudflare account as the Pages project. In an interactive terminal, authenticate with `npx wrangler login`. Non-interactive environments (including CI or an agent shell) require a `CLOUDFLARE_API_TOKEN` environment variable with permission to deploy Workers; provide it through a secure environment setting, never by committing or sharing the token. The Worker has a Durable Object migration for the arcade rooms, so deploy it before retrying the Pages deployment. The Pages bindings are configured in `wrangler.toml`; Pages does not deploy the room Worker itself.

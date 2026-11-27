@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createAimedShot } from './spaceShooterLogic.js';
+import OnlineScoreRoom from './OnlineScoreRoom.jsx';
 
 const WIDTH = 640;
 const HEIGHT = 480;
@@ -372,6 +373,12 @@ export default function SpaceShooter() {
         <span>Hull <strong className="space-lives" aria-label={`${hud.lives} lives`}>{'♥'.repeat(hud.lives)}{'♡'.repeat(3 - hud.lives)}</strong></span>
         <span>Wave <strong>{hud.wave}</strong></span>
       </div>
+      <OnlineScoreRoom
+        game="space"
+        score={hud.score}
+        progress={Math.min(1, (hud.wave - 1) / 10)}
+        finished={hud.phase === 'gameover'}
+      />
       <div className="space-canvas-wrap">
         <canvas
           ref={canvasRef}

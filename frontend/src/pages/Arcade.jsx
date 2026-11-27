@@ -3,6 +3,7 @@ import './Arcade.css';
 import SnakeGame from './arcade/SnakeGame.jsx';
 import TetrisGame from './arcade/TetrisGame.jsx';
 import TicTacToe from './arcade/TicTacToe.jsx';
+import OnlineScoreRoom from './arcade/OnlineScoreRoom.jsx';
 import { createObstacleRow } from './arcade/runnerLogic.js';
 
 const SpaceShooter = lazy(() => import('./arcade/SpaceShooter.jsx'));
@@ -123,6 +124,41 @@ function advanceTerritoryGame(game, direction) {
   return { ...game, player, trail: [...game.trail, player] };
 }
 
+function createTerritoryBots(size, count) {
+  return Array.from({ length: count }, (_, index) => ({
+    id: index,
+    name: `Bot ${index + 1}`,
+    game: { ...createTerritoryGame(size), running: true, started: true },
+    direction: { x: 1, y: 0 },
+    turns: 0,
+  }));
+}
+
+function advanceTerritoryBot(bot) {
+  if (bot.game.gameOver) return bot;
+
+  const directions = [
+    { x: 1, y: 0 },
+    { x: 0, y: 1 },
+    { x: -1, y: 0 },
+    { x: 0, y: -1 },
+  ].filter((direction) => (
+    direction.x !== -bot.direction.x || direction.y !== -bot.direction.y
+  ));
+  const safeDirections = directions.filter(
+    (direction) => !advanceTerritoryGame(bot.game, direction).gameOver,
+  );
+  const choices = safeDirections.length ? safeDirections : directions;
+  const direction = choices[(bot.turns + bot.id) % choices.length];
+
+  return {
+    ...bot,
+    game: advanceTerritoryGame(bot.game, direction),
+    direction,
+    turns: bot.turns + 1,
+  };
+}
+
 function GuessingGame() {
   const [target, setTarget] = useState(createTargetNumber);
   const [guess, setGuess] = useState('');
@@ -184,6 +220,9 @@ function GuessingGame() {
 
 function TerritoryGame() {
   const [game, setGame] = useState(createTerritoryGame);
+  const [mode, setMode] = useState('');
+  const [botCount, setBotCount] = useState(3);
+  const [bots, setBots] = useState([]);
   const directionRef = useRef({ x: 1, y: 0 });
 
   useEffect(() => {
@@ -208,6 +247,7 @@ function TerritoryGame() {
     window.addEventListener('keydown', onKeyDown);
     const timer = window.setInterval(() => {
       setGame((current) => advanceTerritoryGame(current, directionRef.current));
+      setBots((current) => current.map(advanceTerritoryBot));
     }, 180);
 
     return () => {
@@ -218,17 +258,28 @@ function TerritoryGame() {
 
   const startGame = () => {
     setGame((current) => ({ ...current, running: true, gameOver: false, started: true }));
+    setBots((current) => {
+      const lineup = mode === 'bots' && current.length === botCount
+        ? current
+        : mode === 'bots' ? createTerritoryBots(game.size, botCount) : [];
+      return lineup.map((bot) => ({
+        ...bot,
+        game: { ...bot.game, running: true },
+      }));
+    });
   };
 
   const resetGame = () => {
     directionRef.current = { x: 1, y: 0 };
     setGame(createTerritoryGame(game.size));
+    setBots(mode === 'bots' ? createTerritoryBots(game.size, botCount) : []);
   };
 
   const chooseSize = (event) => {
     const size = event.target.value;
     directionRef.current = { x: 1, y: 0 };
     setGame(createTerritoryGame(size));
+    setBots(mode === 'bots' ? createTerritoryBots(size, botCount) : []);
   };
 
   const territoryCount = game.board.flat().filter(Boolean).length;
@@ -241,48 +292,132 @@ function TerritoryGame() {
         Draw a loop outside your base and return to your territory to claim the enclosed space.
         Avoid the edges and your own trail.
       </p>
-      <div className="arcade-territory-options">
-        <label htmlFor="territory-size">Map size</label>
-        <select id="territory-size" value={game.size} onChange={chooseSize} disabled={game.running}>
-          {Object.entries(TERRITORY_SIZES).map(([size, option]) => (
-            <option key={size} value={size}>{option.label} · {option.width}×{option.height}</option>
-          ))}
-        </select>
-      </div>
-      <p className="arcade-game-message" aria-live="polite">
-        {game.gameOver ? 'Trail ended! Start a new run to try again.' : `${territoryCount} cells claimed · ${game.score} new cells this run`}
-      </p>
-      <div
-        className="arcade-territory-grid"
-        style={{ gridTemplateColumns: `repeat(${game.width}, minmax(0, 1fr))` }}
-        aria-label="Territory Loop game board"
-      >
-        {game.board.flatMap((row, y) => row.map((owned, x) => {
-          const isPlayer = game.player.x === x && game.player.y === y;
-          const isTrail = trailCells.has(`${x},${y}`);
-          const cellClasses = [
-            'arcade-territory-cell',
-            owned ? 'is-owned' : '',
-            isTrail ? 'is-trail' : '',
-            isPlayer ? 'is-player' : '',
-          ].filter(Boolean).join(' ');
+      {!mode ? (
+        <div className="arcade-mode-picker">
+          <button type="button" className="arcade-mode-card" onClick={() => setMode('solo')}>
+            <span aria-hidden="true">🧭</span>
+            <strong>Play alone</strong>
+            <small>Claim as much territory as you can.</small>
+          </button>
+          <button type="button" className="arcade-mode-card" onClick={() => setMode('bots')}>
+            <span aria-hidden="true">🤖</span>
+            <strong>Play against bots</strong>
+            <small>Race up to nine bots for territory.</small>
+          </button>
+          <button type="button" className="arcade-mode-card" onClick={() => setMode('online')}>
+            <span aria-hidden="true">🌐</span>
+            <strong>Play online</strong>
+            <small>Invite friends and compare live scores.</small>
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="arcade-territory-options">
+            <label htmlFor="territory-size">Map size</label>
+            <select id="territory-size" value={game.size} onChange={chooseSize} disabled={game.running}>
+              {Object.entries(TERRITORY_SIZES).map(([size, option]) => (
+                <option key={size} value={size}>{option.label} · {option.width}×{option.height}</option>
+              ))}
+            </select>
+            {mode === 'bots' && (
+              <>
+                <label htmlFor="territory-bot-count">Bots</label>
+                <select
+                  id="territory-bot-count"
+                  value={botCount}
+                  onChange={(event) => {
+                    setBotCount(Number(event.target.value));
+                    setBots(createTerritoryBots(game.size, Number(event.target.value)));
+                  }}
+                  disabled={game.running}
+                >
+                  {Array.from({ length: 9 }, (_, index) => (
+                    <option key={index + 1} value={index + 1}>{index + 1}</option>
+                  ))}
+                </select>
+              </>
+            )}
+          </div>
+          {mode === 'online' && (
+            <OnlineScoreRoom
+              game="territory"
+              score={territoryCount}
+              progress={territoryCount / (game.width * game.height)}
+              finished={game.gameOver}
+              allowBots
+            />
+          )}
+          <p className="arcade-game-message" aria-live="polite">
+            {game.gameOver
+              ? `Trail ended! ${territoryCount} cells claimed. Start a new run to try again.`
+              : `${territoryCount} cells claimed · ${game.score} new cells this run`}
+          </p>
+          <div
+            className="arcade-territory-grid"
+            style={{ gridTemplateColumns: `repeat(${game.width}, minmax(0, 1fr))` }}
+            aria-label="Territory Loop game board"
+          >
+            {game.board.flatMap((row, y) => row.map((owned, x) => {
+              const isPlayer = game.player.x === x && game.player.y === y;
+              const isTrail = trailCells.has(`${x},${y}`);
+              const cellClasses = [
+                'arcade-territory-cell',
+                owned ? 'is-owned' : '',
+                isTrail ? 'is-trail' : '',
+                isPlayer ? 'is-player' : '',
+              ].filter(Boolean).join(' ');
 
-          return <span key={`${x},${y}`} className={cellClasses} />;
-        }))}
-      </div>
-      <p className="arcade-game-description">You move continuously. Steer with WASD or the arrow keys.</p>
-      <div className="arcade-game-controls">
-        {!game.running && (
-          <button type="button" className="arcade-button" onClick={game.gameOver ? resetGame : startGame}>
-            {game.gameOver ? 'New run' : game.started ? 'Resume' : 'Start run'}
-          </button>
-        )}
-        {game.running && (
-          <button type="button" className="arcade-button" onClick={() => setGame((current) => ({ ...current, running: false }))}>
-            Pause
-          </button>
-        )}
-      </div>
+              return <span key={`${x},${y}`} className={cellClasses} />;
+            }))}
+          </div>
+          <p className="arcade-game-description">You move continuously. Steer with WASD or the arrow keys.</p>
+          {mode === 'bots' && (
+            <ol className="arcade-room-standings" aria-label="Territory Loop bot standings">
+              <li className="is-self"><span>You</span><strong>{territoryCount} cells</strong></li>
+              {bots.map((bot) => (
+                <li key={bot.id}>
+                  <span>{bot.name}</span>
+                  <strong>{bot.game.board.flat().filter(Boolean).length} cells</strong>
+                </li>
+              ))}
+            </ol>
+          )}
+          <div className="arcade-game-controls">
+            {!game.running && (
+              <button type="button" className="arcade-button" onClick={game.gameOver ? resetGame : startGame}>
+                {game.gameOver ? 'New run' : game.started ? 'Resume' : 'Start run'}
+              </button>
+            )}
+            {game.running && (
+              <button
+                type="button"
+                className="arcade-button"
+                onClick={() => {
+                  setGame((current) => ({ ...current, running: false }));
+                  setBots((current) => current.map((bot) => ({
+                    ...bot,
+                    game: { ...bot.game, running: false },
+                  })));
+                }}
+              >
+                Pause
+              </button>
+            )}
+            <button
+              type="button"
+              className="arcade-quiet-button"
+              onClick={() => {
+                directionRef.current = { x: 1, y: 0 };
+                setGame(createTerritoryGame(game.size));
+                setBots([]);
+                setMode('');
+              }}
+            >
+              Change mode
+            </button>
+          </div>
+        </>
+      )}
     </section>
   );
 }
@@ -354,6 +489,12 @@ function EndlessRunner() {
       <p className="arcade-game-message" aria-live="polite">
         {game.gameOver ? `Run over — you survived ${game.score} rows.` : `Rows survived: ${game.score}`}
       </p>
+      <OnlineScoreRoom
+        game="runner"
+        score={game.score}
+        progress={Math.min(1, game.score / 100)}
+        finished={game.gameOver}
+      />
       <div className="arcade-runner-grid" aria-hidden="true">
         {game.obstacles.map((obstacle, row) => [0, 1, 2].map((column) => {
           const isPlayer = row === RUNNER_ROWS - 1 && lane === column;

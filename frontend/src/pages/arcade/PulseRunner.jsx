@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import OnlineScoreRoom from './OnlineScoreRoom.jsx';
 import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
@@ -427,6 +428,12 @@ export default function PulseRunner() {
         </div>
         <span className="arcade-game-tag">8 levels · 8 forms</span>
       </div>
+      <OnlineScoreRoom
+        game="pulse"
+        score={Math.round(progress * 10_000)}
+        progress={progress}
+        finished={phase === 'complete' || phase === 'dead'}
+      />
 
       {phase === 'select' ? (
         <>
