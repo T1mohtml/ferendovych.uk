@@ -1,8 +1,13 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { buildPhotoPayload } from '../utils/photography';
-import { DEFAULT_ARCADE_CATALOG, normalizeArcadeCatalog } from './arcade/catalog.js';
+import {
+  DEFAULT_ARCADE_CATALOG,
+  MAX_CUSTOM_ARCADE_GAMES,
+  normalizeArcadeCatalog,
+} from './arcade/catalog.js';
 import ArcadeProfilePanel from './arcade/ArcadeProfile.jsx';
+import ArcadeGameBuilder from './arcade/ArcadeGameBuilder.jsx';
 import { ArcadeProfileProvider, useArcadeProfile } from './arcade/ArcadeProfileContext.js';
 
 function AdminContent() {
@@ -681,8 +686,8 @@ function AdminContent() {
   };
 
   const addArcadeGame = () => {
-    if (arcadeCatalog.filter((game) => game.custom).length >= 12) {
-      setStatus('The Arcade catalog supports up to 12 custom embedded games.');
+    if (arcadeCatalog.filter((game) => game.custom).length >= MAX_CUSTOM_ARCADE_GAMES) {
+      setStatus(`The Arcade catalog supports up to ${MAX_CUSTOM_ARCADE_GAMES} custom embedded games.`);
       return;
     }
     setArcadeCatalog((current) => [...current, {
@@ -694,6 +699,7 @@ function AdminContent() {
       source: '',
       enabled: false,
       custom: true,
+      color: '#60a5fa',
     }]);
   };
 
@@ -1519,6 +1525,10 @@ function AdminContent() {
                 </p>
               )}
             </section>
+            <ArcadeGameBuilder
+              getAuthHeaders={() => getAuthHeaders(password)}
+              onCatalogSaved={setArcadeCatalog}
+            />
             {arcadeCatalog.map((game, index) => (
               <div key={game.id} style={{ ...styles.configCard, marginBottom: '0.8rem' }}>
                 <div style={styles.controlRow}>
@@ -1553,6 +1563,17 @@ function AdminContent() {
                       </button>
                     )}
                   </div>
+                  {game.custom && (
+                    <label style={{ ...styles.controlRow, justifyContent: 'flex-start' }}>
+                      Tile color
+                      <input
+                        type="color"
+                        aria-label={`${game.title} tile color`}
+                        value={game.color || '#60a5fa'}
+                        onChange={(event) => updateArcadeGame(game.id, { color: event.target.value })}
+                      />
+                    </label>
+                  )}
                 </div>
                 <div style={styles.controlRow}>
                   <input
@@ -1610,7 +1631,7 @@ function AdminContent() {
               </button>
             </div>
             <p style={{ color: '#aaa' }}>
-              Custom embeds require HTTPS, are sandboxed, and can be removed or disabled here. Up to 12 custom games are supported.
+              Custom embeds require HTTPS, are sandboxed, and can be removed or disabled here. Up to {MAX_CUSTOM_ARCADE_GAMES} custom games are supported.
             </p>
           </div>
         )}

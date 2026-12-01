@@ -856,7 +856,11 @@ function ArcadeContent() {
           {catalogError && <p className="arcade-note" role="status">{catalogError}</p>}
           <div className="arcade-game-grid">
             {gameCatalog.filter((game) => game.enabled).map((game) => (
-              <article className="arcade-game-card" key={game.id}>
+              <article
+                className="arcade-game-card"
+                key={game.id}
+                style={game.color ? { '--game-accent': game.color } : undefined}
+              >
                 <span className="arcade-game-icon" aria-hidden="true">{game.icon}</span>
                 <h2>{game.title}</h2>
                 <p>{game.description}</p>

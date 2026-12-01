@@ -155,6 +155,55 @@
   margin: 1rem 0;
 }
 
+.arcade-game-builder {
+  display: grid;
+  gap: 0.7rem;
+  margin: 1.25rem 0;
+  padding: 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 0.7rem;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.arcade-game-builder h3,
+.arcade-game-builder p {
+  margin: 0;
+}
+
+.arcade-game-builder form {
+  display: grid;
+  width: min(100%, 38rem);
+  gap: 0.55rem;
+}
+
+.arcade-game-builder input:not([type='color']),
+.arcade-game-builder textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 0.55rem;
+  background: rgba(0, 0, 0, 0.25);
+  color: #fff;
+  font: inherit;
+}
+
+.arcade-game-builder input[type='color'] {
+  width: 3.5rem;
+  height: 2.5rem;
+  padding: 0.2rem;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 0.45rem;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.arcade-game-builder textarea {
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85rem;
+}
+
 .arcade-chat-create input,
 .arcade-chat-create select,
 .arcade-chat-invite input,

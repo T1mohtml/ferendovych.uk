@@ -16,8 +16,35 @@ export const DEFAULT_ARCADE_CATALOG = [
   { id: 'stickman-hook', title: 'Stickman Hook', description: 'Swing through a physics playground hosted by an external game site.', icon: '🪝', type: 'embed', source: 'https://math.geet.in.net/get/stickman-hook/game.html', enabled: true },
   { id: 'basket-random', title: 'Basket Random', description: 'A bouncy basketball game hosted by the game provider.', icon: '🏀', type: 'embed', source: 'https://mathlibassets.calcmath.net/embed/airport-tycoon/index.html', enabled: true },
   { id: 'drive-mad', title: 'Drive Mad', description: 'Try to get the car across each obstacle-filled course.', icon: '🚙', type: 'embed', source: 'https://math.geet.in.net/get/drive-mad/game.html', enabled: true },
+  { id: 'iron-snout', title: 'Iron Snout', description: 'Fight off waves of enemies in this fast-paced brawler.', icon: '🐷', type: 'embed', source: 'https://math.geet.in.net/get/iron-snout/game.html', enabled: true },
   { id: 'chat', title: 'After-hours chat', description: 'Find a public room or make a private hangout with friends.', icon: '💬', type: 'chat', enabled: true },
 ];
+
+export const MAX_CUSTOM_ARCADE_GAMES = 12;
+
+export function parseArcadeEmbedInput(value) {
+  const input = typeof value === 'string' ? value.trim() : '';
+  if (!input) throw new Error('Paste iframe code or enter an HTTPS game URL.');
+
+  let source = input;
+  if (/^<iframe\b/i.test(input)) {
+    const openingTag = input.match(/^<iframe\b[^>]*>/i)?.[0];
+    const sourceAttribute = openingTag?.match(/\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i);
+    source = sourceAttribute?.[1] ?? sourceAttribute?.[2] ?? sourceAttribute?.[3] ?? '';
+  } else if (input.startsWith('<')) {
+    throw new Error('Paste a single iframe element or enter an HTTPS game URL.');
+  }
+
+  try {
+    const url = new URL(source);
+    if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) {
+      throw new Error();
+    }
+    return url.href;
+  } catch {
+    throw new Error('The game source must be a valid HTTPS URL.');
+  }
+}
 
 export function normalizeArcadeCatalog(savedCatalog) {
   if (!Array.isArray(savedCatalog)) return DEFAULT_ARCADE_CATALOG;
@@ -60,6 +87,9 @@ export function normalizeArcadeCatalog(savedCatalog) {
         source: savedGame.source,
         enabled: savedGame.enabled === true,
         custom: true,
+        ...(typeof savedGame.color === 'string' && /^#[0-9a-f]{6}$/i.test(savedGame.color)
+          ? { color: savedGame.color.toLowerCase() }
+          : {}),
       });
       seen.add(savedGame.id);
     }

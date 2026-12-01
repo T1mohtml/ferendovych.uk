@@ -1,5 +1,8 @@
 import { requireAdminAuth } from './_admin-auth.js';
-import { DEFAULT_ARCADE_CATALOG } from '../../src/pages/arcade/catalog.js';
+import {
+  DEFAULT_ARCADE_CATALOG,
+  MAX_CUSTOM_ARCADE_GAMES,
+} from '../../src/pages/arcade/catalog.js';
 
 const response = (body, status = 200) => Response.json(body, {
   status,
@@ -26,9 +29,17 @@ const isValidHttpsUrl = (value) => {
   }
 };
 
+const isValidHexColor = (value) => (
+  typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
+);
+
 const validateCatalog = (catalog) => {
-  if (!Array.isArray(catalog) || catalog.length < DEFAULT_ARCADE_CATALOG.length || catalog.length > 30) {
-    return { error: 'The catalog must include every built-in game and no more than 12 custom games.' };
+  if (
+    !Array.isArray(catalog)
+    || catalog.length < DEFAULT_ARCADE_CATALOG.length
+    || catalog.length > DEFAULT_ARCADE_CATALOG.length + MAX_CUSTOM_ARCADE_GAMES
+  ) {
+    return { error: `The catalog must include every built-in game and no more than ${MAX_CUSTOM_ARCADE_GAMES} custom games.` };
   }
 
   const defaults = new Map(DEFAULT_ARCADE_CATALOG.map((game) => [game.id, game]));
@@ -71,6 +82,9 @@ const validateCatalog = (catalog) => {
     if (isCustom && (game.type !== 'embed' || game.custom !== true)) {
       return { error: 'Custom games must be marked as embedded games.' };
     }
+    if (game.color !== undefined && (!isCustom || !isValidHexColor(game.color))) {
+      return { error: 'Custom game colors must be six-digit hexadecimal colors.' };
+    }
 
     normalized.push({
       id: game.id,
@@ -81,6 +95,7 @@ const validateCatalog = (catalog) => {
       enabled: game.enabled,
       ...(game.type === 'embed' ? { source: game.source.trim() } : {}),
       ...(isCustom ? { custom: true } : {}),
+      ...(isCustom && game.color ? { color: game.color.toLowerCase() } : {}),
     });
     seen.add(game.id);
   }

@@ -63,6 +63,7 @@ describe('Arcade catalog API', () => {
         source: 'https://games.example/play',
         enabled: true,
         custom: true,
+        color: '#c084fc',
       },
     ].reverse();
     const response = await onRequestPost({
@@ -72,6 +73,55 @@ describe('Arcade catalog API', () => {
 
     expect(response.status).toBe(200);
     expect(JSON.parse(DB.settings.get('arcade_catalog'))).toEqual(catalog);
+  });
+
+  it('rejects unsafe custom colors and catalogs beyond the custom-game limit', async () => {
+    const DB = createDb();
+    const customGame = {
+      id: 'custom-123',
+      title: 'Custom game',
+      description: 'A custom HTTPS game',
+      icon: '🎮',
+      type: 'embed',
+      source: 'https://games.example/play',
+      enabled: true,
+      custom: true,
+      color: 'red; background:url(javascript:alert(1))',
+    };
+
+    const twelveCustomGames = [
+      ...DEFAULT_ARCADE_CATALOG,
+      ...Array.from({ length: 12 }, (_, index) => ({
+        ...customGame,
+        id: `custom-${index}`,
+        color: '#60a5fa',
+      })),
+    ];
+    const atLimit = await onRequestPost({
+      request: post(twelveCustomGames),
+      env: { ADMIN_PASSWORD: 'site-admin-password', DB },
+    });
+    expect(atLimit.status).toBe(200);
+
+    const invalidColor = await onRequestPost({
+      request: post([...DEFAULT_ARCADE_CATALOG, customGame]),
+      env: { ADMIN_PASSWORD: 'site-admin-password', DB },
+    });
+    expect(invalidColor.status).toBe(400);
+
+    const tooManyGames = [
+      ...DEFAULT_ARCADE_CATALOG,
+      ...Array.from({ length: 13 }, (_, index) => ({
+        ...customGame,
+        id: `custom-${index}`,
+        color: '#60a5fa',
+      })),
+    ];
+    const overLimit = await onRequestPost({
+      request: post(tooManyGames),
+      env: { ADMIN_PASSWORD: 'site-admin-password', DB },
+    });
+    expect(overLimit.status).toBe(400);
   });
 
   it('rejects unauthorized updates and unsafe embed URLs', async () => {
