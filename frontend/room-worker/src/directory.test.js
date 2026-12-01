@@ -170,33 +170,37 @@ describe('ArcadeDirectory', () => {
     expect((await directory.fetch(post('/chat/admin/invite', {
       profileId: friendId,
       username: 'Friend',
-    }))).status).toBe(403);
+    }))).status).toBe(409);
     expect((await directory.fetch(post('/chat/admin/revoke', {
       profileId: friendId,
       username: 'Friend',
       targetProfileId: ownerId,
-    }))).status).toBe(403);
-    expect((await directory.fetch(post('/chat/admin/invite', {
-      profileId: ownerId,
-      username: 'Owner',
-    }))).status).toBe(409);
-
-    expect((await directory.fetch(post('/chat/admin/revoke', {
-      profileId: ownerId,
-      username: 'Owner',
-      targetProfileId: friendId,
     }))).status).toBe(200);
+    const newInvite = await directory.fetch(post('/chat/admin/invite', {
+      profileId: friendId,
+      username: 'Friend',
+    }));
+    expect(newInvite.status).toBe(200);
+    expect((await directory.fetch(post('/chat/admin/redeem', {
+      profileId: thirdId,
+      username: 'Third',
+      code: (await newInvite.json()).code,
+    }))).status).toBe(200);
+    expect((await directory.fetch(post('/chat/admin/invite', {
+      profileId: thirdId,
+      username: 'Third',
+    }))).status).toBe(409);
     expect((await directory.fetch(post('/chat/admin/redeem', {
       profileId: thirdId,
       username: 'Third',
       code: invite.code,
-    }))).status).toBe(400);
-    const finalStatus = await directory.fetch(post('/chat/admin/status', { profileId: ownerId }));
-    expect(await finalStatus.json()).toMatchObject({
-      initialized: true,
-      isAdmin: true,
-      admins: [{ profileId: ownerId }],
-    });
+    }))).status).toBe(409);
+    const finalStatus = await directory.fetch(post('/chat/admin/status', { profileId: friendId }));
+    const finalResult = await finalStatus.json();
+    expect(finalResult).toMatchObject({ initialized: true, isAdmin: true });
+    expect(finalResult.admins.map((admin) => admin.profileId)).toEqual(expect.arrayContaining([friendId, thirdId]));
+    expect(await (await directory.fetch(post('/chat/admin/status', { profileId: ownerId }))).json())
+      .toMatchObject({ initialized: true, isAdmin: false });
   });
 
   it('lists public chat rooms without imposing an application member cap', async () => {
@@ -257,6 +261,74 @@ describe('ArcadeDirectory', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('lets every chat admin invite or revoke another admin', async () => {
+    const directory = createDirectory();
+    const ownerId = crypto.randomUUID();
+    const adminId = crypto.randomUUID();
+    await directory.fetch(post('/chat/admin/bootstrap', { profileId: ownerId, username: 'Owner' }));
+    const firstInvite = await directory.fetch(post('/chat/admin/invite', {
+      profileId: ownerId,
+      username: 'Owner',
+    }));
+    await directory.fetch(post('/chat/admin/redeem', {
+      profileId: adminId,
+      username: 'Moderator',
+      code: (await firstInvite.json()).code,
+    }));
+
+    const revokedOwner = await directory.fetch(post('/chat/admin/revoke', {
+      profileId: adminId,
+      username: 'Moderator',
+      targetProfileId: ownerId,
+    }));
+    expect(revokedOwner.status).toBe(200);
+
+    const secondInvite = await directory.fetch(post('/chat/admin/invite', {
+      profileId: adminId,
+      username: 'Moderator',
+    }));
+    expect(secondInvite.status).toBe(200);
+  });
+
+  it('lets primary site admins manage the two-profile Arcade admin roster', async () => {
+    const directory = createDirectory();
+    expect(await (await directory.fetch(post('/chat/admin/site-status', { siteAdmin: true }))).json())
+      .toMatchObject({ initialized: false, admins: [], maxAdmins: 2 });
+    expect((await directory.fetch(post('/chat/admin/site-invite', {}))).status).toBe(403);
+
+    const inviteResponse = await directory.fetch(post('/chat/admin/site-invite', { siteAdmin: true }));
+    const invite = await inviteResponse.json();
+    expect(inviteResponse.status).toBe(200);
+
+    const adminId = crypto.randomUUID();
+    await directory.fetch(post('/chat/admin/redeem', {
+      profileId: adminId,
+      username: 'Admin',
+      code: invite.code,
+    }));
+    const secondInvite = await directory.fetch(post('/chat/admin/site-invite', { siteAdmin: true }));
+    const secondAdminId = crypto.randomUUID();
+    await directory.fetch(post('/chat/admin/redeem', {
+      profileId: secondAdminId,
+      username: 'SecondAdmin',
+      code: (await secondInvite.json()).code,
+    }));
+    const roster = await (await directory.fetch(post('/chat/admin/site-status', { siteAdmin: true }))).json();
+    expect(roster).toMatchObject({ initialized: true, maxAdmins: 2 });
+    expect(roster.admins.map((admin) => admin.profileId)).toEqual(expect.arrayContaining([adminId, secondAdminId]));
+
+    const removed = await directory.fetch(post('/chat/admin/site-revoke', {
+      siteAdmin: true,
+      targetProfileId: adminId,
+    }));
+    expect(removed.status).toBe(200);
+    const lastAdmin = await directory.fetch(post('/chat/admin/site-revoke', {
+      siteAdmin: true,
+      targetProfileId: secondAdminId,
+    }));
+    expect(lastAdmin.status).toBe(409);
   });
 
   it('lets chat admins manage chat-wide bans without exposing them to regular profiles', async () => {
@@ -320,5 +392,190 @@ describe('ArcadeDirectory', () => {
       targetProfileId: adminId,
     }));
     expect(selfUnban.status).toBe(200);
+  });
+
+  it('lets chat admins ghost-ban profiles while keeping those profiles connected and unable to target admins', async () => {
+    const directory = createDirectory();
+    const ownerId = crypto.randomUUID();
+    const adminId = crypto.randomUUID();
+    const memberId = crypto.randomUUID();
+    await directory.fetch(post('/chat/admin/bootstrap', { profileId: ownerId, username: 'Owner' }));
+    const inviteResponse = await directory.fetch(post('/chat/admin/invite', {
+      profileId: ownerId,
+      username: 'Owner',
+    }));
+    await directory.fetch(post('/chat/admin/redeem', {
+      profileId: adminId,
+      username: 'Moderator',
+      code: (await inviteResponse.json()).code,
+    }));
+
+    const rejectedAdminTarget = await directory.fetch(post('/chat/admin/global-ghost-ban', {
+      profileId: adminId,
+      username: 'Moderator',
+      targetProfileId: ownerId,
+      targetUsername: 'Owner',
+    }));
+    expect(rejectedAdminTarget.status).toBe(409);
+
+    const banned = await directory.fetch(post('/chat/admin/global-ghost-ban', {
+      profileId: adminId,
+      username: 'Moderator',
+      targetProfileId: memberId,
+      targetUsername: 'QuietUser',
+    }));
+    expect(banned.status).toBe(200);
+    expect(await (await directory.fetch(post('/chat/admin/ghost-ban-check', {
+      profileId: memberId,
+    }))).json()).toEqual({ isGhostBanned: true });
+
+    const adminStatus = await directory.fetch(post('/chat/admin/status', { profileId: adminId }));
+    expect(await adminStatus.json()).toMatchObject({
+      isAdmin: true,
+      globalGhostBans: [{ profileId: memberId, username: 'QuietUser' }],
+    });
+    const regularStatus = await directory.fetch(post('/chat/admin/status', { profileId: memberId }));
+    expect(await regularStatus.json()).not.toHaveProperty('globalGhostBans');
+
+    const unbanned = await directory.fetch(post('/chat/admin/global-ghost-unban', {
+      profileId: adminId,
+      username: 'Moderator',
+      targetProfileId: memberId,
+    }));
+    expect(unbanned.status).toBe(200);
+    expect(await (await directory.fetch(post('/chat/admin/ghost-ban-check', {
+      profileId: memberId,
+    }))).json()).toEqual({ isGhostBanned: false });
+  });
+
+  it('lets only chat admins apply and clear chat-wide cooldowns', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+      const directory = createDirectory();
+      const ownerId = crypto.randomUUID();
+      const memberId = crypto.randomUUID();
+      await directory.fetch(post('/chat/admin/bootstrap', { profileId: ownerId, username: 'Owner' }));
+
+      const denied = await directory.fetch(post('/chat/admin/global-cooldown-set', {
+        profileId: memberId,
+        username: 'Member',
+        targetProfileId: ownerId,
+        targetUsername: 'Owner',
+        durationSec: 30,
+      }));
+      expect(denied.status).toBe(403);
+
+      const applied = await directory.fetch(post('/chat/admin/global-cooldown-set', {
+        profileId: ownerId,
+        username: 'Owner',
+        targetProfileId: memberId,
+        targetUsername: 'Member',
+        durationSec: 3_600,
+      }));
+      expect(applied.status).toBe(200);
+      expect(await (await directory.fetch(post('/chat/admin/global-cooldown-check', {
+        profileId: memberId,
+      }))).json()).toMatchObject({
+        cooldown: { profileId: memberId, username: 'Member', until: Date.now() + 3_600_000 },
+      });
+
+      await directory.fetch(post('/chat/admin/global-cooldown-clear', {
+        profileId: ownerId,
+        username: 'Owner',
+        targetProfileId: memberId,
+      }));
+      expect(await (await directory.fetch(post('/chat/admin/global-cooldown-check', {
+        profileId: memberId,
+      }))).json()).toEqual({ cooldown: null });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('enforces a 5-minute cooldown per user for calling an admin and notifies online admin sockets', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+      const values = new Map();
+      const adminSocket = {
+        readyState: 1,
+        deserializeAttachment: () => ({ profileId: 'admin-1', username: 'Owner' }),
+        send: vi.fn(),
+      };
+      const ctx = {
+        getWebSockets: () => [adminSocket],
+        storage: {
+          get: async (key) => values.get(key),
+          put: async (key, value) => values.set(key, value),
+          delete: async (key) => values.delete(key),
+          list: async ({ prefix }) => new Map(
+            [...values.entries()].filter(([key]) => key.startsWith(prefix)),
+          ),
+        },
+      };
+      const directory = new ArcadeDirectory(ctx);
+      const callerId = crypto.randomUUID();
+      const firstCall = await directory.fetch(post('/chat/admin/call', {
+        profileId: callerId,
+        username: 'Caller',
+        roomCode: 'ABCDEFG',
+        roomName: 'Main lobby',
+        source: 'after-hours-chat',
+        reason: 'spammer',
+      }));
+      expect(firstCall.status).toBe(200);
+      expect(await firstCall.json()).toMatchObject({ success: true, adminsOnline: 1 });
+      expect(adminSocket.send).toHaveBeenCalledWith(expect.stringContaining('admin-call'));
+
+      const secondCall = await directory.fetch(post('/chat/admin/call', {
+        profileId: callerId,
+        username: 'Caller',
+        roomCode: 'ABCDEFG',
+      }));
+      expect(secondCall.status).toBe(429);
+
+      vi.advanceTimersByTime(5 * 60 * 1000 + 1);
+      const thirdCall = await directory.fetch(post('/chat/admin/call', {
+        profileId: callerId,
+        username: 'Caller',
+        roomCode: 'ABCDEFG',
+      }));
+      expect(thirdCall.status).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not queue admin calls when no chat admin is online', async () => {
+    const values = new Map();
+    const ctx = {
+      getWebSockets: () => [],
+      storage: {
+        get: async (key) => values.get(key),
+        put: async (key, value) => values.set(key, value),
+        delete: async (key) => values.delete(key),
+        list: async ({ prefix }) => new Map(
+          [...values.entries()].filter(([key]) => key.startsWith(prefix)),
+        ),
+      },
+    };
+    const directory = new ArcadeDirectory(ctx);
+    const ownerId = crypto.randomUUID();
+    const callerId = crypto.randomUUID();
+    await directory.fetch(post('/chat/admin/bootstrap', { profileId: ownerId, username: 'Owner' }));
+
+    const response = await directory.fetch(post('/chat/admin/call', {
+      profileId: callerId,
+      username: 'Caller',
+      roomCode: 'ABCDEFG',
+      roomName: 'Main lobby',
+    }));
+    expect(await response.json()).toMatchObject({ success: true, adminsOnline: 0 });
+    expect(values.has('chat-admin-alerts')).toBe(false);
+    expect(await directory.fetch(post('/chat/admin/call', {
+      profileId: callerId,
+      username: 'Caller',
+    }))).toMatchObject({ status: 429 });
   });
 });

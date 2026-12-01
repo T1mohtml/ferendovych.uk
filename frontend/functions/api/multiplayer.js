@@ -1,6 +1,18 @@
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{7}$/;
-const ARCADE_GAMES = new Set(['territory', 'snake', 'tetris', 'space', 'runner', 'pulse', 'voxel-shooter', 'coinflip']);
+const ARCADE_GAMES = new Set([
+  'territory',
+  'snake',
+  'tetris',
+  'space',
+  'runner',
+  'pulse',
+  'voxel-shooter',
+  'coinflip',
+  'space-tap',
+  'click-speed',
+  'cup-hide',
+]);
 
 function jsonResponse(body, status = 200) {
   return Response.json(body, {
@@ -78,6 +90,9 @@ export async function onRequestPost({ request, env }) {
           mapWidth: body.mapWidth,
           mapHeight: body.mapHeight,
           targetScore: body.targetScore,
+          durationSec: body.durationSec,
+          rounds: body.rounds,
+          matchType: body.matchType,
           mode: body.mode,
           teamCount: body.teamCount,
           code,

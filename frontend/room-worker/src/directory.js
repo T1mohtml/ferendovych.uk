@@ -7,7 +7,24 @@ const MAX_CHAT_ADMINS = 2;
 const CHAT_ROOM_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{7}$/;
 const PROFILE_ID_PATTERN = /^[0-9a-f-]{36}$/i;
 const CHAT_ADMIN_INVITE_TTL = 24 * 60 * 60 * 1000;
-const GAMES = new Set(['tictactoe', 'territory', 'snake', 'tetris', 'space', 'runner', 'pulse', 'voxel-shooter', 'coinflip']);
+const CALL_ADMIN_COOLDOWN_MS = 5 * 60 * 1000;
+const ADMIN_ALERT_TTL_MS = 30 * 60 * 1000;
+const ADMIN_HEARTBEAT_TTL_MS = 45 * 1000;
+const MAX_MANUAL_COOLDOWN_SEC = 3_600;
+const GAMES = new Set([
+  'tictactoe',
+  'territory',
+  'snake',
+  'tetris',
+  'space',
+  'runner',
+  'pulse',
+  'voxel-shooter',
+  'coinflip',
+  'space-tap',
+  'click-speed',
+  'cup-hide',
+]);
 const encoder = new TextEncoder();
 
 function jsonResponse(body, status = 200) {
@@ -98,6 +115,11 @@ function validRoom(room) {
         && room.mapHeight <= MAX_TERRITORY_DIMENSION))
     && (room.game !== 'coinflip'
       || (Number.isInteger(room.targetScore) && room.targetScore >= 1 && room.targetScore <= 100))
+    && (room.game !== 'cup-hide'
+      || (Number.isInteger(room.rounds) && room.rounds >= 1 && room.rounds <= 20
+        && ['1v1', '2v2'].includes(room.matchType)))
+    && (!['space-tap', 'click-speed'].includes(room.game)
+      || (Number.isInteger(room.durationSec) && room.durationSec >= 5 && room.durationSec <= 30))
     && Number.isFinite(room.createdAt)
     && Number.isFinite(room.expiresAt);
 }
@@ -107,8 +129,63 @@ export class ArcadeDirectory {
     this.ctx = ctx;
   }
 
+  getAdminSockets() {
+    return typeof this.ctx.getWebSockets === 'function'
+      ? this.ctx.getWebSockets().filter((socket) => socket.readyState === 1)
+      : [];
+  }
+
+  async countOnlineAdmins(now = Date.now()) {
+    const connectedIds = new Set();
+    for (const socket of this.getAdminSockets()) {
+      const attachment = socket.deserializeAttachment?.();
+      if (attachment?.profileId) connectedIds.add(attachment.profileId);
+    }
+    const heartbeats = await this.ctx.storage.list({ prefix: 'admin-heartbeat:' });
+    for (const [key, lastSeen] of heartbeats) {
+      if (now - lastSeen <= ADMIN_HEARTBEAT_TTL_MS) {
+        connectedIds.add(key.slice('admin-heartbeat:'.length));
+      } else {
+        await this.ctx.storage.delete(key);
+      }
+    }
+    return connectedIds.size;
+  }
+
+  async getActiveAlerts(now = Date.now()) {
+    const alerts = (await this.ctx.storage.get('chat-admin-alerts')) || [];
+    const active = alerts.filter((alert) => now - alert.createdAt <= ADMIN_ALERT_TTL_MS);
+    if (active.length !== alerts.length) {
+      await this.ctx.storage.put('chat-admin-alerts', active);
+    }
+    return active;
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
+
+    if (request.method === 'GET' && url.pathname === '/chat/admin/ws') {
+      if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+        return jsonResponse({ error: 'A WebSocket connection is required.' }, 426);
+      }
+      const profileId = url.searchParams.get('profileId') || '';
+      const username = url.searchParams.get('username') || 'Admin';
+      const admins = await this.ctx.storage.list({ prefix: 'chat-admin:' });
+      if (!PROFILE_ID_PATTERN.test(profileId) || !admins.has(`chat-admin:${profileId}`)) {
+        return jsonResponse({ error: 'Chat administrator access is required.' }, 403);
+      }
+      const pair = new globalThis.WebSocketPair();
+      const client = pair[0];
+      const server = pair[1];
+      this.ctx.acceptWebSocket(server);
+      server.serializeAttachment({ profileId, username });
+      const now = Date.now();
+      await this.ctx.storage.put(`admin-heartbeat:${profileId}`, now);
+      const alerts = await this.getActiveAlerts(now);
+      const adminsOnline = await this.countOnlineAdmins(now);
+      server.send(JSON.stringify({ type: 'admin-init', alerts, adminsOnline }));
+      return new Response(null, { status: 101, webSocket: client });
+    }
 
     if (request.method === 'GET' && url.pathname === '/chat/rooms') {
       const entries = await this.ctx.storage.list({ prefix: 'chatroom:' });
@@ -320,6 +397,9 @@ export class ArcadeDirectory {
       mapWidth: room.mapWidth,
       mapHeight: room.mapHeight,
       targetScore: room.targetScore,
+      rounds: room.rounds,
+      matchType: room.matchType,
+      durationSec: room.durationSec,
       mode: room.mode === 'teams' ? 'teams' : 'ffa',
       teamCount: room.mode === 'teams' ? room.teamCount : 0,
       owner: room.owner,
@@ -397,22 +477,152 @@ export class ArcadeDirectory {
       });
     }
 
+    if (action === 'ghost-ban-check') {
+      return jsonResponse({
+        isGhostBanned: PROFILE_ID_PATTERN.test(profileId || '')
+          && !admins.has(`chat-admin:${profileId}`)
+          && Boolean(await this.ctx.storage.get(`chat-global-ghost-ban:${profileId}`)),
+      });
+    }
+
+    if (action === 'global-cooldown-check') {
+      if (!PROFILE_ID_PATTERN.test(profileId || '')) {
+        return jsonResponse({ error: 'A valid Arcade profile is required.' }, 400);
+      }
+      const key = `chat-global-cooldown:${profileId}`;
+      const cooldown = await this.ctx.storage.get(key);
+      if (cooldown && cooldown.until <= Date.now()) {
+        await this.ctx.storage.delete(key);
+        return jsonResponse({ cooldown: null });
+      }
+      return jsonResponse({ cooldown: cooldown || null });
+    }
+
     if (action === 'status') {
       const currentAdmin = PROFILE_ID_PATTERN.test(profileId || '')
         ? admins.get(`chat-admin:${profileId}`)
         : null;
+      const now = Date.now();
+      if (currentAdmin) {
+        await this.ctx.storage.put(`admin-heartbeat:${profileId}`, now);
+      }
+      const adminsOnline = currentAdmin ? await this.countOnlineAdmins(now) : undefined;
+      const alerts = currentAdmin ? await this.getActiveAlerts(now) : undefined;
       return jsonResponse({
         initialized: adminCount > 0,
         isAdmin: Boolean(currentAdmin),
         isOwner: currentAdmin?.role === 'owner',
-        ...(currentAdmin ? { admins: [...admins.values()] } : {}),
-        ...(currentAdmin
-          ? { globalBans: [...(await this.ctx.storage.list({ prefix: 'chat-global-ban:' })).values()] }
-          : {}),
+        maxAdmins: MAX_CHAT_ADMINS,
+        ...(currentAdmin ? {
+          admins: [...admins.values()],
+          adminsOnline,
+          alerts,
+          globalBans: [...(await this.ctx.storage.list({ prefix: 'chat-global-ban:' })).values()],
+          globalGhostBans: [...(await this.ctx.storage.list({ prefix: 'chat-global-ghost-ban:' })).values()],
+          globalCooldowns: [...(await this.ctx.storage.list({ prefix: 'chat-global-cooldown:' })).values()]
+            .filter((entry) => entry.until > now),
+        } : {}),
       });
     }
 
-    if (!PROFILE_ID_PATTERN.test(profileId || '') || typeof body.username !== 'string') {
+    if (action === 'site-status') {
+      return jsonResponse({
+        initialized: adminCount > 0,
+        admins: [...admins.values()],
+        maxAdmins: MAX_CHAT_ADMINS,
+      });
+    }
+
+    if (action === 'call') {
+      const callerKey = PROFILE_ID_PATTERN.test(profileId || '')
+        ? profileId
+        : (typeof body.callerKey === 'string' && body.callerKey.trim().length > 0 && body.callerKey.length <= 64
+          ? body.callerKey.trim()
+          : '');
+      if (!callerKey || typeof body.username !== 'string' || !body.username.trim()) {
+        return jsonResponse({ error: 'A valid player profile is required to call an admin.' }, 400);
+      }
+      const now = Date.now();
+      const cooldownKey = `call-admin-cd:${callerKey}`;
+      const lastCalledAt = await this.ctx.storage.get(cooldownKey);
+      if (lastCalledAt && now - lastCalledAt < CALL_ADMIN_COOLDOWN_MS) {
+        const remainingSec = Math.ceil((CALL_ADMIN_COOLDOWN_MS - (now - lastCalledAt)) / 1000);
+        const mins = Math.floor(remainingSec / 60);
+        const secs = remainingSec % 60;
+        const waitLabel = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+        return jsonResponse({
+          error: `You can call an admin once every 5 minutes. Wait ${waitLabel} before calling again.`,
+          cooldownUntil: lastCalledAt + CALL_ADMIN_COOLDOWN_MS,
+        }, 429);
+      }
+
+      await this.ctx.storage.put(cooldownKey, now);
+      const adminsOnline = await this.countOnlineAdmins(now);
+      if (adminsOnline === 0) {
+        return jsonResponse({
+          success: true,
+          adminsOnline: 0,
+          cooldownUntil: now + CALL_ADMIN_COOLDOWN_MS,
+        });
+      }
+      const alert = {
+        id: crypto.randomUUID(),
+        callerProfileId: PROFILE_ID_PATTERN.test(profileId || '') ? profileId : null,
+        callerUsername: body.username.trim().slice(0, 24),
+        roomCode: typeof body.roomCode === 'string' ? body.roomCode.slice(0, 12) : '',
+        roomName: typeof body.roomName === 'string' ? body.roomName.trim().slice(0, 40) : '',
+        source: typeof body.source === 'string' ? body.source.slice(0, 32) : 'chat',
+        reason: typeof body.reason === 'string' ? body.reason.trim().slice(0, 240) : '',
+        createdAt: now,
+        adminsOnline,
+      };
+      const existingAlerts = await this.getActiveAlerts(now);
+      const nextAlerts = [...existingAlerts, alert].slice(-20);
+      await this.ctx.storage.put('chat-admin-alerts', nextAlerts);
+
+      const payload = JSON.stringify({ type: 'admin-call', alert });
+      for (const socket of this.getAdminSockets()) {
+        try {
+          socket.send(payload);
+        } catch {
+          // Ignore closed socket during broadcast
+        }
+      }
+
+      return jsonResponse({
+        success: true,
+        adminsOnline,
+        cooldownUntil: now + CALL_ADMIN_COOLDOWN_MS,
+        alert,
+      });
+    }
+
+    if (action === 'dismiss') {
+      const currentAdmin = PROFILE_ID_PATTERN.test(profileId || '')
+        ? admins.get(`chat-admin:${profileId}`)
+        : null;
+      if (!currentAdmin) {
+        return jsonResponse({ error: 'Chat administrator access is required.' }, 403);
+      }
+      const alertId = typeof body.alertId === 'string' ? body.alertId : '';
+      const alerts = await this.getActiveAlerts();
+      const remaining = alertId ? alerts.filter((alert) => alert.id !== alertId) : [];
+      await this.ctx.storage.put('chat-admin-alerts', remaining);
+      const payload = JSON.stringify({ type: 'admin-alert-dismissed', alertId });
+      for (const socket of this.getAdminSockets()) {
+        try {
+          socket.send(payload);
+        } catch {
+          // Ignore closed socket
+        }
+      }
+      return jsonResponse({ success: true, alerts: remaining });
+    }
+
+    if (
+      !['site-invite', 'site-revoke'].includes(action)
+      && (!PROFILE_ID_PATTERN.test(profileId || '') || typeof body.username !== 'string')
+    ) {
       return jsonResponse({ error: 'A valid Arcade profile is required.' }, 400);
     }
 
@@ -425,6 +635,43 @@ export class ArcadeDirectory {
         grantedBy: 'site-owner',
         role: 'owner',
       });
+      return jsonResponse({ success: true });
+    }
+
+    if (action === 'site-invite') {
+      if (body.siteAdmin !== true) {
+        return jsonResponse({ error: 'Site administrator authorization is required.' }, 403);
+      }
+      if (adminCount >= MAX_CHAT_ADMINS) {
+        return jsonResponse({ error: 'The chat admin list is full.' }, 409);
+      }
+      const invitations = await this.ctx.storage.list({ prefix: 'chat-admin-invite:' });
+      const now = Date.now();
+      for (const key of invitations.keys()) await this.ctx.storage.delete(key);
+      const code = randomInviteCode();
+      const codeHash = await hashInviteCode(code);
+      const expiresAt = now + CHAT_ADMIN_INVITE_TTL;
+      await this.ctx.storage.put(`chat-admin-invite:${codeHash}`, {
+        createdBy: 'site-admin',
+        createdAt: now,
+        expiresAt,
+      });
+      return jsonResponse({ code, expiresAt });
+    }
+
+    if (action === 'site-revoke') {
+      if (body.siteAdmin !== true) {
+        return jsonResponse({ error: 'Site administrator authorization is required.' }, 403);
+      }
+      const targetProfileId = body.targetProfileId;
+      if (!PROFILE_ID_PATTERN.test(targetProfileId || '')) {
+        return jsonResponse({ error: 'Choose a valid chat administrator to remove.' }, 400);
+      }
+      if (!admins.has(`chat-admin:${targetProfileId}`)) {
+        return jsonResponse({ error: 'That profile is not a chat administrator.' }, 404);
+      }
+      if (adminCount <= 1) return jsonResponse({ error: 'At least one chat administrator must remain.' }, 409);
+      await this.ctx.storage.delete(`chat-admin:${targetProfileId}`);
       return jsonResponse({ success: true });
     }
 
@@ -449,6 +696,7 @@ export class ArcadeDirectory {
         grantedBy: invite.createdBy,
         role: 'admin',
       });
+      await this.ctx.storage.delete(`chat-global-ghost-ban:${profileId}`);
       await this.ctx.storage.delete(inviteKey);
       return jsonResponse({ success: true });
     }
@@ -462,10 +710,46 @@ export class ArcadeDirectory {
       return jsonResponse({ admins: [...admins.values()] });
     }
 
-    if (action === 'invite') {
-      if (currentAdmin.role !== 'owner') {
-        return jsonResponse({ error: 'Only the chat admin owner can invite another administrator.' }, 403);
+    if (action === 'global-cooldowns') {
+      const cooldowns = [...(await this.ctx.storage.list({ prefix: 'chat-global-cooldown:' })).values()]
+        .filter((entry) => entry.until > Date.now());
+      return jsonResponse({ cooldowns });
+    }
+
+    if (action === 'global-cooldown-set' || action === 'global-cooldown-clear') {
+      const targetProfileId = body.targetProfileId;
+      if (!PROFILE_ID_PATTERN.test(targetProfileId || '') || targetProfileId === profileId) {
+        return jsonResponse({ error: 'Choose another valid Arcade profile.' }, 400);
       }
+      const key = `chat-global-cooldown:${targetProfileId}`;
+      if (action === 'global-cooldown-clear') {
+        await this.ctx.storage.delete(key);
+        return jsonResponse({ success: true });
+      }
+      if (
+        !Number.isInteger(body.durationSec)
+        || body.durationSec < 5
+        || body.durationSec > MAX_MANUAL_COOLDOWN_SEC
+        || typeof body.targetUsername !== 'string'
+        || body.targetUsername.trim().length < 2
+        || body.targetUsername.trim().length > 24
+      ) {
+        return jsonResponse({
+          error: `Choose a valid member and a cooldown between 5 and ${MAX_MANUAL_COOLDOWN_SEC} seconds.`,
+        }, 400);
+      }
+      await this.ctx.storage.put(key, {
+        profileId: targetProfileId,
+        username: body.targetUsername.trim(),
+        until: Date.now() + body.durationSec * 1_000,
+        kind: 'manual',
+        byRole: 'admin',
+        byUsername: body.username,
+      });
+      return jsonResponse({ success: true });
+    }
+
+    if (action === 'invite') {
       if (adminCount >= MAX_CHAT_ADMINS) {
         return jsonResponse({ error: 'The chat admin list is full.' }, 409);
       }
@@ -484,9 +768,6 @@ export class ArcadeDirectory {
     }
 
     if (action === 'revoke') {
-      if (currentAdmin.role !== 'owner') {
-        return jsonResponse({ error: 'Only the chat admin owner can remove another administrator.' }, 403);
-      }
       const targetProfileId = body.targetProfileId;
       if (!PROFILE_ID_PATTERN.test(targetProfileId || '') || targetProfileId === profileId) {
         return jsonResponse({ error: 'Choose another valid chat administrator to remove.' }, 400);
@@ -514,6 +795,32 @@ export class ArcadeDirectory {
       }
       if (typeof body.targetUsername !== 'string' || body.targetUsername.trim().length < 2 || body.targetUsername.trim().length > 18) {
         return jsonResponse({ error: 'Choose a valid Arcade profile to ban.' }, 400);
+      }
+      await this.ctx.storage.put(key, {
+        profileId: targetProfileId,
+        username: body.targetUsername.trim(),
+        bannedAt: Date.now(),
+        bannedBy: profileId,
+      });
+      return jsonResponse({ success: true });
+    }
+
+    if (action === 'global-ghost-ban' || action === 'global-ghost-unban') {
+      const targetProfileId = body.targetProfileId;
+      if (!PROFILE_ID_PATTERN.test(targetProfileId || '') || targetProfileId === profileId) {
+        return jsonResponse({ error: 'Choose another valid Arcade profile.' }, 400);
+      }
+      if (action === 'global-ghost-ban' && admins.has(`chat-admin:${targetProfileId}`)) {
+        return jsonResponse({ error: 'Chat administrators cannot be ghost-banned.' }, 409);
+      }
+
+      const key = `chat-global-ghost-ban:${targetProfileId}`;
+      if (action === 'global-ghost-unban') {
+        await this.ctx.storage.delete(key);
+        return jsonResponse({ success: true });
+      }
+      if (typeof body.targetUsername !== 'string' || body.targetUsername.trim().length < 2 || body.targetUsername.trim().length > 18) {
+        return jsonResponse({ error: 'Choose a valid Arcade profile to ghost-ban.' }, 400);
       }
       await this.ctx.storage.put(key, {
         profileId: targetProfileId,
@@ -564,5 +871,40 @@ export class ArcadeDirectory {
     entries.sort((first, second) => second.score - first.score || first.updatedAt - second.updatedAt);
     await this.ctx.storage.put(leaderboardKey, entries.slice(0, 100));
     return jsonResponse({ success: true, updated: true });
+  }
+
+  async webSocketMessage(socket, message) {
+    let payload;
+    try {
+      payload = JSON.parse(typeof message === 'string' ? message : new TextDecoder().decode(message));
+    } catch {
+      return;
+    }
+    const attachment = socket.deserializeAttachment?.();
+    if (!attachment?.profileId) return;
+    const admins = await this.ctx.storage.list({ prefix: 'chat-admin:' });
+    if (!admins.has(`chat-admin:${attachment.profileId}`)) {
+      socket.close(4003, 'Chat administrator access revoked.');
+      return;
+    }
+    const now = Date.now();
+    await this.ctx.storage.put(`admin-heartbeat:${attachment.profileId}`, now);
+    if (payload?.type === 'ping') {
+      socket.send(JSON.stringify({ type: 'pong', adminsOnline: await this.countOnlineAdmins(now) }));
+    } else if (payload?.type === 'dismiss') {
+      await this.handleChatAdmin('dismiss', {
+        profileId: attachment.profileId,
+        username: attachment.username,
+        alertId: payload.alertId,
+      });
+    }
+  }
+
+  async webSocketClose(socket, code, reason) {
+    if (code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code)) {
+      socket.close(code, reason);
+    } else {
+      socket.close();
+    }
   }
 }

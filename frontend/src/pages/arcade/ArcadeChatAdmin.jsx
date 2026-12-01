@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import ArcadeProfilePanel from './ArcadeProfile.jsx';
 import { ArcadeProfileProvider, useArcadeProfile } from './ArcadeProfileContext.js';
+import AdminCallAlert from './AdminCallAlert.jsx';
 
 function getErrorMessage(error) {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
@@ -99,13 +100,17 @@ function ArcadeChatAdminContent() {
     await submitAdminAction('global-unban', { targetProfileId });
   };
 
+  const removeGlobalGhostBan = async (targetProfileId) => {
+    await submitAdminAction('global-ghost-unban', { targetProfileId });
+  };
+
   return (
     <main className="arcade-page">
       <header className="arcade-header">
         <p className="arcade-eyebrow">ARCADE · CHAT SETTINGS</p>
         <h1>Chat admin<span>.</span></h1>
         <p className="arcade-lede">
-          Manage Arcade chat only. This role does not grant access to the site-wide admin panel.
+          Manage Arcade chat and the site-wide admin panel.
         </p>
       </header>
       <section className="arcade-panel arcade-chat-admin-panel" aria-label="Arcade chat administration">
@@ -123,8 +128,9 @@ function ArcadeChatAdminContent() {
             <h2>Chat administrators</h2>
             <p className="arcade-game-description">
               Up to two Arcade profiles can administer chat rooms. Invitations expire after 24 hours and work once.
-              Admins can delete messages, kick or mute members, issue room-only or chat-wide bans, and manage any named After-hours room.
+              Every admin can issue or revoke admin access, manage rooms, delete messages, kick or mute members, issue chat-wide bans or silent ghost bans, and use the site admin panel.
             </p>
+            <Link className="arcade-back-button" to="/admin">Open site admin panel</Link>
             <ul className="arcade-chat-admin-list">
               {(status.admins || []).map((admin) => (
                 <li key={admin.profileId}>
@@ -132,7 +138,7 @@ function ArcadeChatAdminContent() {
                     <strong>{admin.username}</strong>
                     <span>{admin.profileId === user.id ? 'You' : `Added ${new Date(admin.createdAt).toLocaleDateString()}`}</span>
                   </div>
-                  {status.isOwner && admin.profileId !== user.id && (
+                  {admin.profileId !== user.id && (
                     <button
                       type="button"
                       className="arcade-quiet-button"
@@ -145,7 +151,7 @@ function ArcadeChatAdminContent() {
                 </li>
               ))}
             </ul>
-            {(status.admins || []).length < 2 && status.isOwner && (
+            {(status.admins || []).length < (status.maxAdmins || 2) && (
               <div className="arcade-chat-invite">
                 <button type="button" className="arcade-button" onClick={createInvite} disabled={busy}>
                   {busy ? 'Creating invite…' : invite ? 'Create a new invite' : 'Create one-use invite'}
@@ -158,9 +164,6 @@ function ArcadeChatAdminContent() {
                       Creating another invite invalidates this one. Expires {new Date(invite.expiresAt).toLocaleString()}.
                     </p>
                   </div>
-                )}
-                {(status.admins || []).length < 2 && !status.isOwner && (
-                  <p className="arcade-note">Only the first chat admin can issue invitations or change admin access.</p>
                 )}
               </div>
             )}
@@ -186,6 +189,32 @@ function ArcadeChatAdminContent() {
                   ))}
                 </ul>
               ) : <p className="arcade-note">No chat-wide bans.</p>}
+            </section>
+            <section className="arcade-chat-global-bans" aria-label="Ghost-banned profiles">
+              <h3>Ghost-banned profiles</h3>
+              <p className="arcade-note">
+                Their chat messages are silently discarded across Arcade rooms; they can still read chat.
+              </p>
+              {status.globalGhostBans?.length ? (
+                <ul className="arcade-chat-admin-list">
+                  {status.globalGhostBans.map((ban) => (
+                    <li key={ban.profileId}>
+                      <div>
+                        <strong>{ban.username}</strong>
+                        <span>Ghost-banned {new Date(ban.bannedAt).toLocaleDateString()}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="arcade-quiet-button"
+                        onClick={() => removeGlobalGhostBan(ban.profileId)}
+                        disabled={busy}
+                      >
+                        Remove ghost ban
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="arcade-note">No ghost-banned profiles.</p>}
             </section>
           </>
         ) : status?.initialized ? (
@@ -240,6 +269,7 @@ function ArcadeChatAdminContent() {
 export default function ArcadeChatAdmin() {
   return (
     <ArcadeProfileProvider>
+      <AdminCallAlert />
       <ArcadeChatAdminContent />
     </ArcadeProfileProvider>
   );

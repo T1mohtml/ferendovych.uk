@@ -8,6 +8,14 @@ import ArcadeChat from './arcade/ArcadeChat.jsx';
 import OnlineScoreRoom from './arcade/OnlineScoreRoom.jsx';
 import ArcadeProfilePanel from './arcade/ArcadeProfile.jsx';
 import { ArcadeProfileProvider } from './arcade/ArcadeProfileContext.js';
+import { AfterHoursChatProvider } from './arcade/AfterHoursChatContext.js';
+import AfterHoursChatDock from './arcade/AfterHoursChatDock.jsx';
+import AdminCallAlert from './arcade/AdminCallAlert.jsx';
+import ArcadeRules from './arcade/ArcadeRules.jsx';
+import { DEFAULT_ARCADE_CATALOG, normalizeArcadeCatalog } from './arcade/catalog.js';
+import ReactionTest from './arcade/ReactionTest.jsx';
+import SpeedTapGame from './arcade/SpeedTapGame.jsx';
+import CupHide from './arcade/CupHide.jsx';
 import TerritoryOnline from './arcade/TerritoryOnline.jsx';
 import { createObstacleRow } from './arcade/runnerLogic.js';
 
@@ -15,7 +23,6 @@ const SpaceShooter = lazy(() => import('./arcade/SpaceShooter.jsx'));
 const PulseRunner = lazy(() => import('./arcade/PulseRunner.jsx'));
 const VoxelShooter = lazy(() => import('./arcade/VoxelShooter.jsx'));
 
-const DEMO_PIN = '5643';
 const TERRITORY_SIZES = {
   small: { label: 'Small', width: 18, height: 12 },
   medium: { label: 'Medium', width: 24, height: 16 },
@@ -242,6 +249,8 @@ function TerritoryGame() {
     if (!game.running) return undefined;
 
     const onKeyDown = (event) => {
+      const tag = event.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.target?.isContentEditable) return;
       const directions = {
         ArrowUp: { x: 0, y: -1 }, w: { x: 0, y: -1 },
         ArrowDown: { x: 0, y: 1 }, s: { x: 0, y: 1 },
@@ -492,6 +501,8 @@ function EndlessRunner() {
       setLane(nextLane);
     };
     const onKeyDown = (event) => {
+      const tag = event.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.target?.isContentEditable) return;
       if (event.key === 'ArrowLeft' || event.key.toLowerCase() === 'a') {
         event.preventDefault();
         moveLane(-1);
@@ -576,30 +587,178 @@ function EndlessRunner() {
   );
 }
 
+function readSavedEmbeddedSize(gameId) {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(`arcade-embed-size:${gameId}`) || 'null');
+    if (
+      Number.isFinite(saved?.width)
+      && Number.isFinite(saved?.height)
+      && saved.width >= 280
+      && saved.height >= 240
+    ) {
+      return { width: Math.round(saved.width), height: Math.round(saved.height) };
+    }
+  } catch (error) {
+    console.warn('Could not read the saved game size:', error);
+  }
+  return null;
+}
+
+function EmbeddedGame({ game }) {
+  const { id, title, source } = game;
+  const frameRef = useRef(null);
+  const [size, setSize] = useState(() => readSavedEmbeddedSize(id));
+  const [resizeError, setResizeError] = useState('');
+
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame || typeof ResizeObserver === 'undefined') return undefined;
+
+    const observer = new ResizeObserver(() => {
+      const bounds = frame.getBoundingClientRect();
+      const next = {
+        width: Math.round(bounds.width),
+        height: Math.round(bounds.height),
+      };
+      setSize((current) => (
+        current?.width === next.width && current?.height === next.height ? current : next
+      ));
+    });
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, [id]);
+
+  useEffect(() => {
+    if (!size) return;
+    try {
+      window.localStorage.setItem(`arcade-embed-size:${id}`, JSON.stringify(size));
+    } catch (error) {
+      console.warn('Could not save the game size:', error);
+    }
+  }, [id, size]);
+
+  const setPresetSize = (preset) => {
+    const availableWidth = Math.min(
+      frameRef.current?.parentElement?.clientWidth || window.innerWidth - 32,
+      window.innerWidth - 32,
+    );
+    const defaultHeight = Math.min(Math.round(window.innerHeight * 0.76), 760);
+    const sizes = {
+      compact: { width: Math.min(availableWidth, 560), height: Math.min(defaultHeight, 420) },
+      default: { width: availableWidth, height: defaultHeight },
+      large: { width: availableWidth, height: Math.min(window.innerHeight - 120, 900) },
+      fit: { width: availableWidth, height: Math.max(280, window.innerHeight - 190) },
+    };
+    setResizeError('');
+    setSize(sizes[preset]);
+  };
+
+  const toggleFullscreen = async () => {
+    const frame = frameRef.current;
+    if (!frame) return;
+    setResizeError('');
+    try {
+      if (document.fullscreenElement === frame) {
+        await document.exitFullscreen();
+      } else {
+        await frame.requestFullscreen();
+      }
+    } catch {
+      setResizeError('Fullscreen is not available in this browser.');
+    }
+  };
+
+  return (
+    <section className="arcade-game" aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`}>{title}</h2>
+      <p className="arcade-game-description">
+        Hosted externally. Arcade chat stays available; this game does not report scores to the Arcade leaderboard.
+      </p>
+      <p className="arcade-resize-hint">Drag the bottom-right corner to resize. Your size is remembered for this game on this device.</p>
+      <div className="arcade-game-controls arcade-embed-size-controls" aria-label="Game size controls">
+        <button type="button" className="arcade-quiet-button" onClick={() => setPresetSize('compact')}>Compact</button>
+        <button type="button" className="arcade-quiet-button" onClick={() => setPresetSize('default')}>Default</button>
+        <button type="button" className="arcade-quiet-button" onClick={() => setPresetSize('large')}>Large</button>
+        <button type="button" className="arcade-quiet-button" onClick={() => setPresetSize('fit')}>Fit screen</button>
+        <button type="button" className="arcade-quiet-button" onClick={toggleFullscreen}>Full screen</button>
+      </div>
+      {resizeError && <p className="arcade-error" role="alert">{resizeError}</p>}
+      <div
+        ref={frameRef}
+        className="arcade-embedded-game"
+        style={size ? { width: `${size.width}px`, height: `${size.height}px` } : undefined}
+      >
+        <iframe
+          title={title}
+          src={source}
+          allow="autoplay; fullscreen; gamepad"
+          loading="eager"
+          sandbox="allow-scripts allow-same-origin allow-pointer-lock"
+        />
+      </div>
+    </section>
+  );
+}
+
 function ArcadeContent() {
   const [pin, setPin] = useState('');
   const [unlocked, setUnlocked] = useState(false);
   const [pinError, setPinError] = useState('');
+  const [checkingPin, setCheckingPin] = useState(false);
   const [activeGame, setActiveGame] = useState('');
+  const [jumpChatCode, setJumpChatCode] = useState('');
+  const [gameCatalog, setGameCatalog] = useState(DEFAULT_ARCADE_CATALOG);
+  const [catalogError, setCatalogError] = useState('');
 
-  const submitPin = (event) => {
+  useEffect(() => {
+    let active = true;
+    fetch('/api/arcade-catalog')
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not load the Arcade catalog.');
+        if (active) setGameCatalog(normalizeArcadeCatalog(result.catalog));
+      })
+      .catch((error) => {
+        console.error('Could not load the Arcade catalog:', error);
+        if (active) setCatalogError('Live Arcade settings could not be loaded; showing the default catalog.');
+      });
+    return () => { active = false; };
+  }, []);
+
+  const submitPin = async (event) => {
     event.preventDefault();
-    if (pin === DEMO_PIN) {
-      setUnlocked(true);
-      setPinError('');
-      return;
-    }
+    setCheckingPin(true);
+    setPinError('');
 
-    setPin('');
-    setPinError('That PIN did not match. Please try again.');
+    try {
+      const response = await fetch('/api/verify-arcade-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin }),
+      });
+      const result = await response.json();
+      if (response.ok && result.verified) {
+        setUnlocked(true);
+        setPinError('');
+      } else {
+        setPin('');
+        setPinError(result.error || 'That PIN did not match. Please try again.');
+      }
+    } catch {
+      setPinError('Could not verify the PIN. Please try again.');
+    } finally {
+      setCheckingPin(false);
+    }
   };
 
+  const activeCatalogGame = gameCatalog.find((game) => game.id === activeGame);
+
   return (
-    <main className="arcade-page">
+    <main className={`arcade-page ${activeCatalogGame?.type === 'embed' ? 'arcade-page--wide-game' : ''}`}>
       <header className="arcade-header">
         <p className="arcade-eyebrow">AFTER HOURS · SIDE QUESTS</p>
         <h1>Pick a side quest<span>!</span></h1>
-        <p className="arcade-lede">Eleven homemade distractions. One screen. Absolutely no productivity.</p>
+        <p className="arcade-lede">Arcade-made and hosted mini-games. One screen. Absolutely no productivity.</p>
       </header>
 
       {!unlocked ? (
@@ -621,23 +780,40 @@ function ArcadeContent() {
               required
             />
             {pinError && <p id="arcade-pin-error" className="arcade-error" role="alert">{pinError}</p>}
-            <button type="submit" className="arcade-button">Unlock dashboard</button>
+            <button type="submit" className="arcade-button" disabled={checkingPin}>
+              {checkingPin ? 'Checking…' : 'Unlock dashboard'}
+            </button>
           </form>
           <p id="arcade-pin-note" className="arcade-note">
-            Demo only: this PIN is checked in your browser, so it is not real access control. Do not put private content here.
+            Demo only: the PIN is a light gate, not security for private content. Game files are still public.
           </p>
         </section>
       ) : activeGame ? (
         <>
+          <AdminCallAlert
+            onJumpToChatRoom={(code) => {
+              setJumpChatCode(code);
+              setActiveGame('chat');
+            }}
+          />
           <ArcadeProfilePanel />
-          <section className="arcade-panel">
+          <section className={`arcade-panel ${activeCatalogGame?.type === 'embed' ? 'arcade-panel--wide-game' : ''}`}>
             <button type="button" className="arcade-back-button" onClick={() => setActiveGame('')}>
               ← All games
             </button>
             {activeGame === 'guess' && <GuessingGame />}
             {activeGame === 'tic-tac-toe' && <TicTacToe />}
             {activeGame === 'coinflip' && <CoinFlip />}
-            {activeGame === 'chat' && <ArcadeChat />}
+            {activeGame === 'reaction' && <ReactionTest />}
+            {activeGame === 'space-tap' && <SpeedTapGame variant="space-tap" />}
+            {activeGame === 'click-speed' && <SpeedTapGame variant="click-speed" />}
+            {activeGame === 'cup-hide' && <CupHide />}
+            {activeGame === 'chat' && (
+              <ArcadeChat
+                initialJoinCode={jumpChatCode}
+                onClearInitialJoinCode={() => setJumpChatCode('')}
+              />
+            )}
             {activeGame === 'territory' && <TerritoryGame />}
             {activeGame === 'runner' && <EndlessRunner />}
             {activeGame === 'snake' && <SnakeGame />}
@@ -647,6 +823,7 @@ function ArcadeContent() {
                 <SpaceShooter />
               </Suspense>
             )}
+            {activeCatalogGame?.type === 'embed' && <EmbeddedGame key={activeCatalogGame.id} game={activeCatalogGame} />}
             {activeGame === 'pulse-runner' && (
               <Suspense fallback={<p className="arcade-note">Lining up the beat…</p>}>
                 <PulseRunner />
@@ -658,83 +835,39 @@ function ArcadeContent() {
               </Suspense>
             )}
           </section>
+          {activeGame !== 'chat' && (
+            <AfterHoursChatDock onOpenFullChat={() => setActiveGame('chat')} />
+          )}
         </>
       ) : (
         <>
+          <AdminCallAlert
+            onJumpToChatRoom={(code) => {
+              setJumpChatCode(code);
+              setActiveGame('chat');
+            }}
+          />
           <ArcadeProfilePanel />
+          <ArcadeRules />
           <section className="arcade-dashboard" aria-label="Game dashboard">
           <p className="arcade-note">
-            Ten tiny worlds and one place to hang out, made to waste a spare five minutes. Pick your poison.
+            Pick a tiny world or a place to hang out. Games from external sites run in an embedded frame.
           </p>
+          {catalogError && <p className="arcade-note" role="status">{catalogError}</p>}
           <div className="arcade-game-grid">
-            <article className="arcade-game-card">
-              <span className="arcade-game-icon" aria-hidden="true">🔢</span>
-              <h2>Lucky Number</h2>
-              <p>The computer picked a number. It is not going to help.</p>
-              <button type="button" className="arcade-button" onClick={() => setActiveGame('guess')}>Play</button>
-            </article>
-            <article className="arcade-game-card">
-              <span className="arcade-game-icon" aria-hidden="true">⭕</span>
-              <h2>Tic-tac-toe</h2>
-              <p>Bring a friend, or take your chances against the house bot.</p>
-              <button type="button" className="arcade-button" onClick={() => setActiveGame('tic-tac-toe')}>Play</button>
-            </article>
-            <article className="arcade-game-card">
-              <span className="arcade-game-icon" aria-hidden="true">🪙</span>
-              <h2>Coin Flip</h2>
-              <p>Call heads or tails against a bot or a friend. Set the score and flip.</p>
-              <button type="button" className="arcade-button" onClick={() => setActiveGame('coinflip')}>Play</button>
-            </article>
-            <article className="arcade-game-card">
-              <span className="arcade-game-icon" aria-hidden="true">🟩</span>
-              <h2>Territory Loop</h2>
-              <p>Leave the nest, draw a loop, and try not to eat your own trail.</p>
-              <button type="button" className="arcade-button" onClick={() => setActiveGame('territory')}>Play</button>
-            </article>
-            <article className="arcade-game-card">
-              <span className="arcade-game-icon" aria-hidden="true">🏃</span>
-              <h2>Endless Lane Dodge</h2>
-              <p>Bad traffic, one questionable driver, and never a completely blocked wall.</p>
-              <button type="button" className="arcade-button" onClick={() => setActiveGame('runner')}>Play</button>
-            </article>
-            <article className="arcade-game-card">
-              <span className="arcade-game-icon" aria-hidden="true">🐍</span>
-              <h2>Snake</h2>
-              <p>Eat the dots, grow forever, and do not meet your own tail.</p>
-              <button type="button" className="arcade-button" onClick={() => setActiveGame('snake')}>Play</button>
-            </article>
-            <article className="arcade-game-card">
-              <span className="arcade-game-icon" aria-hidden="true">🧱</span>
-              <h2>Tetris</h2>
-              <p>Stack shapes until gravity files a complaint.</p>
-              <button type="button" className="arcade-button" onClick={() => setActiveGame('tetris')}>Play</button>
-            </article>
-            <article className="arcade-game-card">
-              <span className="arcade-game-icon" aria-hidden="true">🚀</span>
-              <h2>Star Scrapper</h2>
-              <p>Three lives, alien return fire, and bigger bounties for tougher ships.</p>
-              <button type="button" className="arcade-button" onClick={() => setActiveGame('space')}>Play</button>
-            </article>
-            <article className="arcade-game-card">
-              <span className="arcade-game-icon" aria-hidden="true">💠</span>
-              <h2>Vector Rush</h2>
-              <p>Eight original levels. Jump, fly, flip gravity, and ride the beat.</p>
-              <button type="button" className="arcade-button" onClick={() => setActiveGame('pulse-runner')}>Play</button>
-            </article>
-            <article className="arcade-game-card">
-              <span className="arcade-game-icon" aria-hidden="true">🧊</span>
-              <h2>Blockout Arena</h2>
-              <p>A blocky online arena shooter. Build a squad or battle everyone.</p>
-              <button type="button" className="arcade-button" onClick={() => setActiveGame('voxel-shooter')}>Play</button>
-            </article>
-            <article className="arcade-game-card">
-              <span className="arcade-game-icon" aria-hidden="true">💬</span>
-              <h2>After-hours chat</h2>
-              <p>Find a public room or make a private hangout with friends.</p>
-              <button type="button" className="arcade-button" onClick={() => setActiveGame('chat')}>Join chat</button>
-            </article>
+            {gameCatalog.filter((game) => game.enabled).map((game) => (
+              <article className="arcade-game-card" key={game.id}>
+                <span className="arcade-game-icon" aria-hidden="true">{game.icon}</span>
+                <h2>{game.title}</h2>
+                <p>{game.description}</p>
+                <button type="button" className="arcade-button" onClick={() => setActiveGame(game.id)}>
+                  {game.type === 'chat' ? 'Join chat' : 'Play'}
+                </button>
+              </article>
+            ))}
           </div>
           </section>
+          <AfterHoursChatDock onOpenFullChat={() => setActiveGame('chat')} />
         </>
       )}
     </main>
@@ -744,7 +877,9 @@ function ArcadeContent() {
 export default function Arcade() {
   return (
     <ArcadeProfileProvider>
-      <ArcadeContent />
+      <AfterHoursChatProvider>
+        <ArcadeContent />
+      </AfterHoursChatProvider>
     </ArcadeProfileProvider>
   );
 }

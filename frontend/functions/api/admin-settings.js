@@ -47,7 +47,9 @@ const getSettings = async (env) => {
       'under_construction_message',
       'announcement_enabled',
       'announcement_message',
-      'hide_navigation_enabled'
+      'hide_navigation_enabled',
+      'arcade_link_enabled',
+      'arcade_demo_pin'
     )`
   ).run();
 
@@ -71,6 +73,8 @@ const getSettings = async (env) => {
     announcement_enabled: map.get('announcement_enabled') === '1',
     announcement_message: map.get('announcement_message') || '',
     hide_navigation_enabled: map.get('hide_navigation_enabled') === '1',
+    arcade_link_enabled: map.get('arcade_link_enabled') === '1',
+    arcade_demo_pin: map.get('arcade_demo_pin') || '5643',
   };
 };
 
@@ -102,6 +106,16 @@ export const onRequestPost = async ({ request, env }) => {
     await ensureSettingsTable(env);
 
     const body = await request.json();
+    const currentSettings = await getSettings(env);
+    if (
+      Object.hasOwn(body || {}, 'arcadeDemoPin')
+      && (typeof body.arcadeDemoPin !== 'string' || !/^\d{4}$/.test(body.arcadeDemoPin))
+    ) {
+      return new Response(JSON.stringify({ error: 'The Arcade demo PIN must be exactly four digits.' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
     const guestbookLocked = Boolean(body?.guestbookLocked);
     const guestbookLockMessage = String(body?.guestbookLockMessage || 'Guestbook is temporarily locked by admin.').trim();
     const cooldownEnabled = body?.cooldownEnabled !== false;
@@ -115,6 +129,12 @@ export const onRequestPost = async ({ request, env }) => {
     const announcementEnabled = body?.announcementEnabled === true;
     const announcementMessage = String(body?.announcementMessage || '').trim();
     const hideNavigationEnabled = body?.hideNavigationEnabled === true;
+    const arcadeLinkEnabled = typeof body?.arcadeLinkEnabled === 'boolean'
+      ? body.arcadeLinkEnabled
+      : currentSettings.arcade_link_enabled;
+    const arcadeDemoPin = Object.hasOwn(body || {}, 'arcadeDemoPin')
+      ? body.arcadeDemoPin
+      : currentSettings.arcade_demo_pin;
 
     await upsertSetting(env, 'guestbook_locked', guestbookLocked ? '1' : '0');
     await upsertSetting(env, 'guestbook_lock_message', guestbookLockMessage);
@@ -128,6 +148,8 @@ export const onRequestPost = async ({ request, env }) => {
     await upsertSetting(env, 'announcement_enabled', announcementEnabled ? '1' : '0');
     await upsertSetting(env, 'announcement_message', announcementMessage);
     await upsertSetting(env, 'hide_navigation_enabled', hideNavigationEnabled ? '1' : '0');
+    await upsertSetting(env, 'arcade_link_enabled', arcadeLinkEnabled ? '1' : '0');
+    await upsertSetting(env, 'arcade_demo_pin', arcadeDemoPin);
 
     await env.DB.prepare(
       `INSERT INTO operations_log (op_name, actor_type, actor, target, details, status)
@@ -137,7 +159,7 @@ export const onRequestPost = async ({ request, env }) => {
       'admin',
       'panel',
       'site_settings',
-      `locked=${guestbookLocked};cooldown=${cooldownEnabled}:${cooldownMinutes};subnet=${subnetProtectionEnabled};autoban=${autoBanEnabled}`,
+      `locked=${guestbookLocked};cooldown=${cooldownEnabled}:${cooldownMinutes};subnet=${subnetProtectionEnabled};autoban=${autoBanEnabled};arcadeLink=${arcadeLinkEnabled}`,
       'ok'
     ).run();
 
@@ -155,6 +177,8 @@ export const onRequestPost = async ({ request, env }) => {
       announcement_enabled: announcementEnabled,
       announcement_message: announcementMessage,
       hide_navigation_enabled: hideNavigationEnabled,
+      arcade_link_enabled: arcadeLinkEnabled,
+      arcade_demo_pin: arcadeDemoPin,
     }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },

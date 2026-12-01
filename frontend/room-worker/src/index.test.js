@@ -26,6 +26,24 @@ function post(path, body) {
 }
 
 describe('ArcadeGameRoom', () => {
+  it('limits Space Tap and Click Speed rounds to 30 seconds', async () => {
+    const room = new ArcadeGameRoom(createContext());
+    const tooLong = await room.fetch(post('/create', {
+      game: 'space-tap',
+      roomName: 'Too long',
+      durationSec: 31,
+    }));
+    expect(tooLong.status).toBe(400);
+
+    const valid = await room.fetch(post('/create', {
+      game: 'click-speed',
+      roomName: 'Thirty seconds',
+      durationSec: 30,
+    }));
+    expect(valid.status).toBe(201);
+    expect(await valid.json()).toMatchObject({ durationSec: 30 });
+  });
+
   it('requires a room name and validates Coin Flip target points', async () => {
     const room = new ArcadeGameRoom(createContext());
     const missingName = await room.fetch(post('/create', { game: 'coinflip', targetScore: 12 }));
@@ -707,6 +725,7 @@ describe('ArcadeChatRoom', () => {
   function createChatRoomContext(adminIds = new Set()) {
     const ctx = createContext();
     const globalBans = new Set();
+    const globalGhostBans = new Map();
     const directory = {
       fetch: vi.fn(async (request) => {
         const url = new URL(request.url);
@@ -716,9 +735,38 @@ describe('ArcadeChatRoom', () => {
             ? Response.json({ isBanned: globalBans.has(body.profileId) })
             : Response.json({ isAdmin: adminIds.has(body.profileId) });
         }
+        if (url.pathname === '/chat/admin/ghost-ban-check') {
+          return Response.json({ isGhostBanned: globalGhostBans.has((await request.json()).profileId) });
+        }
+        if (url.pathname === '/chat/admin/global-cooldown-check') {
+          return Response.json({ cooldown: globalCooldowns.get((await request.json()).profileId) || null });
+        }
+        if (url.pathname === '/chat/admin/global-cooldowns') {
+          return Response.json({ cooldowns: [...globalCooldowns.values()] });
+        }
+        if (url.pathname === '/chat/admin/global-cooldown-set') {
+          const body = await request.json();
+          const cooldown = {
+            profileId: body.targetProfileId,
+            username: body.targetUsername,
+            until: Date.now() + body.durationSec * 1_000,
+            kind: 'manual',
+          };
+          globalCooldowns.set(body.targetProfileId, cooldown);
+          return Response.json({ success: true });
+        }
+        if (url.pathname === '/chat/admin/global-cooldown-clear') {
+          globalCooldowns.delete((await request.json()).targetProfileId);
+          return Response.json({ success: true });
+        }
         if (url.pathname === '/chat/admin/global-ban') {
           const body = await request.json();
           globalBans.add(body.targetProfileId);
+          return Response.json({ success: true });
+        }
+        if (url.pathname === '/chat/admin/global-ghost-ban') {
+          const body = await request.json();
+          globalGhostBans.set(body.targetProfileId, body.targetUsername);
           return Response.json({ success: true });
         }
         return Response.json({ success: true });
@@ -730,10 +778,18 @@ describe('ArcadeChatRoom', () => {
         get: vi.fn(() => directory),
       },
     };
-    return { ctx, directory, globalBans, room: new ArcadeChatRoom(ctx, env) };
+    const globalCooldowns = new Map();
+    return {
+      ctx,
+      directory,
+      globalBans,
+      globalGhostBans,
+      globalCooldowns,
+      room: new ArcadeChatRoom(ctx, env),
+    };
   }
 
-  it('keeps only the latest 100 sanitized messages and rate-limits each socket', async () => {
+  it('keeps only the latest 100 sanitized messages and applies escalating spam cooldowns', async () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
@@ -763,7 +819,7 @@ describe('ArcadeChatRoom', () => {
       ctx.sockets.push(socket);
 
       for (let index = 0; index < 101; index += 1) {
-        vi.advanceTimersByTime(701);
+        vi.advanceTimersByTime(1_000);
         await room.webSocketMessage(socket, JSON.stringify({
           type: 'chat',
           text: `message ${index}\u0000`,
@@ -776,9 +832,38 @@ describe('ArcadeChatRoom', () => {
       expect(stored.messages.at(-1).text).toBe('message 100');
       expect(stored.messages[0].text).not.toContain('\u0000');
 
-      await room.webSocketMessage(socket, JSON.stringify({ type: 'chat', text: 'too soon' }));
-      expect((await ctx.storage.get('chat-room')).messages).toHaveLength(100);
-      expect(socket.send).toHaveBeenCalledWith(expect.stringContaining('wait a moment'));
+      // Send 3 fast messages within 2s (message 100 was just sent, so 2 more = 3 in 2s, 4th triggers 5s cooldown)
+      vi.advanceTimersByTime(200);
+      await room.webSocketMessage(socket, JSON.stringify({ type: 'chat', text: 'burst 1' }));
+      vi.advanceTimersByTime(200);
+      await room.webSocketMessage(socket, JSON.stringify({ type: 'chat', text: 'burst 2' }));
+      vi.advanceTimersByTime(200);
+      await room.webSocketMessage(socket, JSON.stringify({ type: 'chat', text: 'spam 4th' }));
+      expect(socket.send).toHaveBeenCalledWith(expect.stringContaining('5s cooldown'));
+
+      // After 5s cooldown, user can type freely again
+      vi.advanceTimersByTime(5_100);
+      await room.webSocketMessage(socket, JSON.stringify({ type: 'chat', text: 'free 1' }));
+      vi.advanceTimersByTime(200);
+      await room.webSocketMessage(socket, JSON.stringify({ type: 'chat', text: 'free 2' }));
+      vi.advanceTimersByTime(200);
+      await room.webSocketMessage(socket, JSON.stringify({ type: 'chat', text: 'free 3' }));
+      expect((await ctx.storage.get('chat-room')).messages.at(-1).text).toBe('free 3');
+
+      // Spamming again within 2s escalates to 30s cooldown
+      vi.advanceTimersByTime(200);
+      await room.webSocketMessage(socket, JSON.stringify({ type: 'chat', text: 'spam again' }));
+      expect(socket.send).toHaveBeenCalledWith(expect.stringContaining('30s cooldown'));
+
+      vi.advanceTimersByTime(10 * 60 * 1_000);
+      await room.webSocketMessage(socket, JSON.stringify({ type: 'chat', text: 'quiet reset 1' }));
+      vi.advanceTimersByTime(200);
+      await room.webSocketMessage(socket, JSON.stringify({ type: 'chat', text: 'quiet reset 2' }));
+      vi.advanceTimersByTime(200);
+      await room.webSocketMessage(socket, JSON.stringify({ type: 'chat', text: 'quiet reset 3' }));
+      vi.advanceTimersByTime(200);
+      await room.webSocketMessage(socket, JSON.stringify({ type: 'chat', text: 'quiet reset spam' }));
+      expect(socket.send.mock.calls.at(-1)[0]).toContain('5s cooldown');
     } finally {
       vi.useRealTimers();
     }
@@ -935,6 +1020,45 @@ describe('ArcadeChatRoom', () => {
     expect((await ctx.storage.get('chat-room')).messages).toEqual([]);
   });
 
+  it('silently discards messages from chat ghost-banned profiles without disconnecting them', async () => {
+    const adminId = crypto.randomUUID();
+    const targetId = crypto.randomUUID();
+    const { ctx, room, globalGhostBans } = createChatRoomContext(new Set([adminId]));
+    await room.fetch(post('/create', {
+      code: 'DEFGHJK',
+      name: 'Ghost-ban room',
+      ownerId: crypto.randomUUID(),
+      owner: 'Host',
+      visibility: 'public',
+    }));
+    const sockets = [adminId, targetId].map((profileId, index) => {
+      const attachment = { profileId, username: index === 0 ? 'Admin' : 'QuietUser', lastMessageAt: 0 };
+      return {
+        readyState: 1,
+        deserializeAttachment: () => attachment,
+        serializeAttachment: vi.fn(),
+        send: vi.fn(),
+        close: vi.fn(),
+      };
+    });
+    ctx.sockets.push(...sockets);
+
+    await room.webSocketMessage(sockets[0], JSON.stringify({
+      type: 'manage',
+      action: 'global-ghost-ban',
+      targetProfileId: targetId,
+      targetUsername: 'QuietUser',
+    }));
+    expect(globalGhostBans.get(targetId)).toBe('QuietUser');
+    expect(sockets[1].close).not.toHaveBeenCalled();
+
+    const messagesSentBefore = sockets[1].send.mock.calls.length;
+    await room.webSocketMessage(sockets[1], JSON.stringify({ type: 'chat', text: 'this stays invisible' }));
+    expect((await ctx.storage.get('chat-room')).messages).toEqual([]);
+    expect(sockets[1].send).toHaveBeenCalledTimes(messagesSentBefore);
+    expect(sockets[1].close).not.toHaveBeenCalled();
+  });
+
   it('lets a host transfer ownership and close the room without becoming an admin', async () => {
     const hostId = crypto.randomUUID();
     const newHostId = crypto.randomUUID();
@@ -972,5 +1096,180 @@ describe('ArcadeChatRoom', () => {
     }));
     expect(await ctx.storage.get('chat-room')).toBeUndefined();
     expect(sockets.every((socket) => socket.close.mock.calls[0]?.[0] === 4004)).toBe(true);
+  });
+
+  it('lets both hosts and admins apply and clear manual cooldowns, and forwards /calladmin and /kaldadmin', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+      const hostId = crypto.randomUUID();
+      const adminId = crypto.randomUUID();
+      const memberId = crypto.randomUUID();
+      const { ctx, room, directory, globalCooldowns } = createChatRoomContext(new Set([adminId]));
+      await room.fetch(post('/create', {
+        code: 'EFGHJKL',
+        name: 'Cooldown room',
+        ownerId: hostId,
+        owner: 'Host',
+        visibility: 'public',
+      }));
+      const sockets = [
+        { profileId: hostId, username: 'Host', isAdmin: false },
+        { profileId: adminId, username: 'Admin', isAdmin: true },
+        { profileId: memberId, username: 'Member', isAdmin: false },
+      ].map((att) => ({
+        readyState: 1,
+        deserializeAttachment: () => att,
+        serializeAttachment: vi.fn(),
+        send: vi.fn(),
+        close: vi.fn(),
+      }));
+      ctx.sockets.push(...sockets);
+
+      // Host places 20s manual cooldown on Member
+      await room.webSocketMessage(sockets[0], JSON.stringify({
+        type: 'manage',
+        action: 'cooldown',
+        targetProfileId: memberId,
+        durationSec: 20,
+      }));
+      await room.webSocketMessage(sockets[2], JSON.stringify({ type: 'chat', text: 'blocked' }));
+      expect((await ctx.storage.get('chat-room')).messages).toHaveLength(0);
+      expect(sockets[2].send).toHaveBeenCalledWith(expect.stringContaining('20s remaining'));
+
+      // Host cannot cooldown Admin
+      await room.webSocketMessage(sockets[0], JSON.stringify({
+        type: 'manage',
+        action: 'cooldown',
+        targetProfileId: adminId,
+        durationSec: 20,
+      }));
+      expect(sockets[0].send).toHaveBeenCalledWith(expect.stringContaining('cannot place a cooldown'));
+
+      // Host clears Member cooldown
+      await room.webSocketMessage(sockets[0], JSON.stringify({
+        type: 'manage',
+        action: 'clear-cooldown',
+        targetProfileId: memberId,
+      }));
+      await room.webSocketMessage(sockets[2], JSON.stringify({ type: 'chat', text: 'allowed now' }));
+      expect((await ctx.storage.get('chat-room')).messages).toHaveLength(1);
+
+      await room.webSocketMessage(sockets[1], JSON.stringify({
+        type: 'manage',
+        action: 'global-cooldown',
+        targetProfileId: memberId,
+        durationSec: 20,
+      }));
+      expect(globalCooldowns.has(memberId)).toBe(true);
+      await room.webSocketMessage(sockets[2], JSON.stringify({ type: 'chat', text: 'blocked in all rooms' }));
+      expect((await ctx.storage.get('chat-room')).messages).toHaveLength(1);
+      expect(sockets[2].send).toHaveBeenCalledWith(expect.stringContaining('chat-wide cooldown'));
+
+      await room.webSocketMessage(sockets[1], JSON.stringify({
+        type: 'manage',
+        action: 'clear-global-cooldown',
+        targetProfileId: memberId,
+      }));
+
+      // /kaldadmin sends directory call request and does not leak to public messages
+      await room.webSocketMessage(sockets[2], JSON.stringify({ type: 'chat', text: '/kaldadmin help here' }));
+      expect((await ctx.storage.get('chat-room')).messages).toHaveLength(1);
+      expect(directory.fetch).toHaveBeenCalledWith(expect.objectContaining({
+        url: 'https://directory/chat/admin/call',
+      }));
+      expect(sockets[2].send.mock.calls.at(-1)[0]).toContain('not queued');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('CupHide and SpeedTap rooms', () => {
+  it('runs a 2v2 Cup Hide match with 5 cups without leaking hider picks to seekers', async () => {
+    const ctx = createContext();
+    const room = new ArcadeGameRoom(ctx);
+    const created = await room.fetch(post('/create', {
+      game: 'cup-hide',
+      roomName: '2v2 Cups',
+      matchType: '2v2',
+      rounds: 2,
+      username: 'P1',
+    }));
+    expect(created.status).toBe(201);
+    const p1 = await created.json();
+    expect(p1.cupCount).toBe(5);
+
+    const p2 = await (await room.fetch(post('/join', { game: 'cup-hide', username: 'P2' }))).json();
+    const p3 = await (await room.fetch(post('/join', { game: 'cup-hide', username: 'P3' }))).json();
+    const p4 = await (await room.fetch(post('/join', { game: 'cup-hide', username: 'P4' }))).json();
+
+    const sockets = [p1, p2, p3, p4].map((p) => ({
+      readyState: 1,
+      deserializeAttachment: () => ({ token: p.token }),
+      serializeAttachment: vi.fn(),
+      send: vi.fn(),
+    }));
+    ctx.sockets.push(...sockets);
+
+    await room.webSocketMessage(sockets[0], JSON.stringify({ type: 'cup-start' }));
+    const storedStart = await ctx.storage.get('room');
+    expect(storedStart.cupState.phase).toBe('hiding');
+
+    // Team 0 (p1, p3) hides in cups 1 and 4
+    await room.webSocketMessage(sockets[0], JSON.stringify({ type: 'cup-pick', cup: 1 }));
+    await room.webSocketMessage(sockets[2], JSON.stringify({ type: 'cup-pick', cup: 1 }));
+    expect(sockets[2].send).toHaveBeenCalledWith(expect.stringContaining('different cup'));
+    await room.webSocketMessage(sockets[2], JSON.stringify({ type: 'cup-pick', cup: 4 }));
+
+    // Seekers (p2, p4) must NOT see hiderPicks during seeking
+    const seekerView = JSON.parse(sockets[1].send.mock.calls.at(-1)[0]);
+    expect(seekerView.cupState.phase).toBe('seeking');
+    expect(seekerView.cupState.hiderPicks).toEqual({});
+
+    // Team 1 guesses cup 1 (hit) and cup 2 (miss) -> 1 found, 1 hidden
+    await room.webSocketMessage(sockets[1], JSON.stringify({ type: 'cup-pick', cup: 1 }));
+    await room.webSocketMessage(sockets[3], JSON.stringify({ type: 'cup-pick', cup: 1 }));
+    expect(sockets[3].send).toHaveBeenCalledWith(expect.stringContaining('different cup'));
+    await room.webSocketMessage(sockets[3], JSON.stringify({ type: 'cup-pick', cup: 2 }));
+
+    const afterRound1 = await ctx.storage.get('room');
+    expect(afterRound1.cupState.phase).toBe('reveal');
+    expect(afterRound1.cupState.teamScores).toEqual([1, 1]);
+  });
+
+  it('runs an online 1v1 Space Tap race and declares a winner', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+      const ctx = createContext();
+      const room = new ArcadeGameRoom(ctx);
+      const p1 = await (await room.fetch(post('/create', {
+        game: 'space-tap',
+        roomName: 'Space Race',
+        durationSec: 10,
+        username: 'Alice',
+      }))).json();
+      const p2 = await (await room.fetch(post('/join', { game: 'space-tap', username: 'Bob' }))).json();
+      const s1 = { readyState: 1, deserializeAttachment: () => ({ token: p1.token }), send: vi.fn() };
+      const s2 = { readyState: 1, deserializeAttachment: () => ({ token: p2.token }), send: vi.fn() };
+      ctx.sockets.push(s1, s2);
+
+      await room.webSocketMessage(s1, JSON.stringify({ type: 'tap-ready' }));
+      await room.webSocketMessage(s2, JSON.stringify({ type: 'tap-ready' }));
+      expect((await ctx.storage.get('room')).tapState.status).toBe('playing');
+
+      vi.advanceTimersByTime(4_000);
+      await room.webSocketMessage(s1, JSON.stringify({ type: 'tap-score', count: 25 }));
+      await room.webSocketMessage(s2, JSON.stringify({ type: 'tap-score', count: 18 }));
+
+      vi.advanceTimersByTime(10_000);
+      await room.webSocketMessage(s1, JSON.stringify({ type: 'tap-finish' }));
+      const finished = await ctx.storage.get('room');
+      expect(finished.finished).toBe(true);
+      expect(finished.winner).toBe(p1.playerId);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

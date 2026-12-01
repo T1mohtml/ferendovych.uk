@@ -294,6 +294,7 @@ export default function SpaceShooter() {
     };
 
     const onKeyDown = (event) => {
+      if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
       const key = event.key.toLowerCase();
       if (gameRef.current.phase !== 'running') return;
       if (['arrowleft', 'arrowright', ' ', 'a', 'd'].includes(key)) event.preventDefault();

@@ -127,6 +127,7 @@ export default function TetrisGame() {
   useEffect(() => {
     if (!game.running) return undefined;
     const onKeyDown = (event) => {
+      if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
       if (event.key === 'ArrowLeft') {
         event.preventDefault();
         setGame((current) => movePiece(current, -1, 0));

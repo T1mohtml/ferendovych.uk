@@ -1,3 +1,5 @@
+import { getArcadeDirectory, jsonResponse, resolveArcadeChatProfile } from './_arcade-chat-profile.js';
+
 const textEncoder = new TextEncoder();
 
 const toBase64Url = (bytes) => {
@@ -73,7 +75,7 @@ const verifyAdminToken = async (token, env) => {
   }
 };
 
-export const isAdminAuthorized = async (request, env) => {
+export const isPrimaryAdminAuthorized = async (request, env) => {
   const authHeader = request.headers.get('Authorization') || '';
   if (authHeader.startsWith('Bearer ')) {
     const token = authHeader.slice('Bearer '.length).trim();
@@ -84,12 +86,29 @@ export const isAdminAuthorized = async (request, env) => {
   return Boolean(env.ADMIN_PASSWORD) && adminKey === env.ADMIN_PASSWORD;
 };
 
-export const requireAdminAuth = async (request, env) => {
-  const ok = await isAdminAuthorized(request, env);
-  if (ok) return null;
+const unauthorizedResponse = () => jsonResponse({ error: 'Unauthorized' }, 401);
 
-  return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-    status: 401,
+export const requirePrimaryAdminAuth = async (request, env) => (
+  await isPrimaryAdminAuthorized(request, env) ? null : unauthorizedResponse()
+);
+
+export const requireAdminAuth = async (request, env) => {
+  if (await isPrimaryAdminAuthorized(request, env)) return null;
+
+  const { profile, error } = await resolveArcadeChatProfile(request, env);
+  if (error) return error.status === 401 ? unauthorizedResponse() : error;
+  if (!profile) return unauthorizedResponse();
+
+  const directory = getArcadeDirectory(env);
+  if (!directory) return jsonResponse({ error: 'The arcade directory is not configured.' }, 503);
+  const response = await directory.fetch(new Request('https://directory/chat/admin/check', {
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-  });
+    body: JSON.stringify({ profileId: profile.id }),
+  }));
+  if (!response.ok) {
+    return jsonResponse({ error: 'Could not verify Arcade administrator access.' }, 503);
+  }
+  const result = await response.json();
+  return result?.isAdmin === true ? null : unauthorizedResponse();
 };

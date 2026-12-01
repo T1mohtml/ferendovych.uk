@@ -4,7 +4,19 @@ export { ArcadeDirectory };
 
 const ROOM_KEY = 'room';
 const ROOM_TTL = 24 * 60 * 60 * 1000;
-const ARCADE_GAMES = new Set(['territory', 'snake', 'tetris', 'space', 'runner', 'pulse', 'voxel-shooter', 'coinflip']);
+const ARCADE_GAMES = new Set([
+  'territory',
+  'snake',
+  'tetris',
+  'space',
+  'runner',
+  'pulse',
+  'voxel-shooter',
+  'coinflip',
+  'space-tap',
+  'click-speed',
+  'cup-hide',
+]);
 const MAX_PLAYERS = 10;
 const MAX_TEAMS = 10;
 const TERRITORY_SIZES = {
@@ -16,7 +28,13 @@ const MAX_TERRITORY_DIMENSION = 500;
 const MAX_COINFLIP_TARGET_SCORE = 100;
 const CHAT_ROOM_TTL = 30 * 24 * 60 * 60 * 1000;
 const CHAT_MESSAGE_LIMIT = 100;
-const CHAT_MESSAGE_INTERVAL = 700;
+const SPAM_WINDOW_MS = 2_000;
+const SPAM_MAX_MESSAGES = 3;
+const SPAM_STRIKE_RESET_MS = 10 * 60 * 1_000;
+const SPAM_COOLDOWN_STEPS_MS = [5_000, 30_000, 120_000, 300_000, 600_000];
+const MIN_MANUAL_COOLDOWN_SEC = 5;
+const MAX_MANUAL_COOLDOWN_SEC = 3_600;
+const CALL_ADMIN_COMMAND_PATTERN = /^\/(calladmin|kaldadmin)(?:\s+([\s\S]*))?$/i;
 const CHAT_ROOM_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{7}$/;
 const CHAT_PROFILE_ID_PATTERN = /^[0-9a-f-]{36}$/i;
 const TERRITORY_SPAWNS = [
@@ -54,6 +72,22 @@ function jsonResponse(body, status = 200) {
   });
 }
 
+async function isChatGhostBanned(env, profileId) {
+  if (!profileId) return false;
+  if (!env?.ARCADE_DIRECTORY) throw new Error('The arcade directory binding is missing.');
+
+  const directory = env.ARCADE_DIRECTORY.get(
+    env.ARCADE_DIRECTORY.idFromName('arcade-directory'),
+  );
+  const response = await directory.fetch(new Request('https://directory/chat/admin/ghost-ban-check', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profileId }),
+  }));
+  if (!response.ok) throw new Error('Could not verify Arcade chat ghost-ban status.');
+  return (await response.json()).isGhostBanned === true;
+}
+
 function sanitizeChatText(value) {
   return Array.from(value, (character) => character.codePointAt(0))
     .filter((codePoint) => !(
@@ -68,32 +102,171 @@ function sanitizeChatText(value) {
     .trim();
 }
 
-function addRoomChatMessage(room, socket, username, payload) {
+function pruneCooldowns(room, now = Date.now()) {
+  room.cooldownUsers = (room.cooldownUsers || []).filter((entry) => entry.until > now);
+}
+
+function getActiveCooldown(room, userKey, now = Date.now()) {
+  pruneCooldowns(room, now);
+  return (room.cooldownUsers || []).find((entry) => entry.userKey === userKey || entry.profileId === userKey) || null;
+}
+
+function formatCooldownDuration(seconds) {
+  if (seconds >= 60) {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+  }
+  return `${seconds}s`;
+}
+
+function checkAndRecordChatSpam(room, userKey, username, now = Date.now()) {
+  const activeCooldown = getActiveCooldown(room, userKey, now);
+  if (activeCooldown) {
+    const remainingSec = Math.max(1, Math.ceil((activeCooldown.until - now) / 1000));
+    return {
+      blocked: true,
+      persist: false,
+      until: activeCooldown.until,
+      remainingSec,
+      message: `You are on a chat cooldown (${formatCooldownDuration(remainingSec)} remaining).`,
+    };
+  }
+
+  room.spamStates ||= {};
+  const state = room.spamStates[userKey] || { recent: [], strikes: 0 };
+  if (state.lastActivityAt && now - state.lastActivityAt >= SPAM_STRIKE_RESET_MS) {
+    state.strikes = 0;
+  }
+  state.lastActivityAt = now;
+  state.recent = (state.recent || []).filter((timestamp) => now - timestamp <= SPAM_WINDOW_MS);
+
+  if (state.recent.length >= SPAM_MAX_MESSAGES) {
+    state.strikes = (state.strikes || 0) + 1;
+    const durationMs = SPAM_COOLDOWN_STEPS_MS[Math.min(state.strikes - 1, SPAM_COOLDOWN_STEPS_MS.length - 1)];
+    const until = now + durationMs;
+    state.recent = [];
+    room.spamStates[userKey] = state;
+    room.cooldownUsers = [
+      ...(room.cooldownUsers || []).filter((entry) => entry.userKey !== userKey && entry.profileId !== userKey),
+      {
+        profileId: userKey,
+        userKey,
+        username,
+        until,
+        kind: 'auto',
+        strikes: state.strikes,
+      },
+    ];
+    const remainingSec = Math.ceil(durationMs / 1000);
+    return {
+      blocked: true,
+      persist: true,
+      triggeredAuto: true,
+      until,
+      remainingSec,
+      message: `Spam detected! Automatic ${formatCooldownDuration(remainingSec)} cooldown applied.`,
+    };
+  }
+
+  state.recent.push(now);
+  room.spamStates[userKey] = state;
+  return { blocked: false, persist: true };
+}
+
+async function triggerCallAdmin(env, { profileId, callerKey, username, roomCode, roomName, source, reason }) {
+  if (!env?.ARCADE_DIRECTORY) {
+    return {
+      ok: false,
+      status: 503,
+      message: 'Admin alert service is unavailable right now.',
+    };
+  }
+  const directory = env.ARCADE_DIRECTORY.get(
+    env.ARCADE_DIRECTORY.idFromName('arcade-directory'),
+  );
+  const response = await directory.fetch(new Request('https://directory/chat/admin/call', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      profileId,
+      callerKey,
+      username,
+      roomCode,
+      roomName,
+      source,
+      reason,
+    }),
+  }));
+  const result = await response.json();
+  if (!response.ok) {
+    return {
+      ok: false,
+      status: response.status,
+      message: result.error || 'Could not notify admins right now.',
+      cooldownUntil: result.cooldownUntil,
+    };
+  }
+  const adminsOnline = result.adminsOnline || 0;
+  return {
+    ok: true,
+    status: 200,
+    adminsOnline,
+    cooldownUntil: result.cooldownUntil,
+    message: adminsOnline > 0
+      ? `Admin alert sent! ${adminsOnline} online ${adminsOnline === 1 ? 'admin was' : 'admins were'} pinged.`
+      : 'No chat admins are online right now. Your call was not queued; try again later.',
+  };
+}
+
+async function addRoomChatMessage(room, socket, { userKey, profileId, username, source }, payload, env) {
   if (payload.text.length > 1_000) {
     socket.send(JSON.stringify({ type: 'error', message: 'Messages must be between 1 and 500 characters.' }));
-    return false;
+    return { updated: false, persist: false };
   }
   const text = sanitizeChatText(payload.text);
   if (!text || text.length > 500) {
     socket.send(JSON.stringify({ type: 'error', message: 'Messages must be between 1 and 500 characters.' }));
-    return false;
+    return { updated: false, persist: false };
   }
 
-  const attachment = socket.deserializeAttachment() || {};
-  const now = Date.now();
-  if (now - (attachment.lastChatAt || 0) < CHAT_MESSAGE_INTERVAL) {
-    socket.send(JSON.stringify({ type: 'error', message: 'Please wait a moment before sending another message.' }));
-    return false;
+  const callMatch = text.match(CALL_ADMIN_COMMAND_PATTERN);
+  if (callMatch) {
+    const result = await triggerCallAdmin(env, {
+      profileId,
+      callerKey: userKey,
+      username,
+      roomCode: room.code || '',
+      roomName: room.name || '',
+      source,
+      reason: (callMatch[2] || '').trim(),
+    });
+    socket.send(JSON.stringify({
+      type: result.ok ? 'system' : 'error',
+      message: result.message,
+      ...(result.cooldownUntil ? { callAdminCooldownUntil: result.cooldownUntil } : {}),
+    }));
+    return { updated: false, persist: false };
   }
-  attachment.lastChatAt = now;
-  socket.serializeAttachment(attachment);
+
+  const now = Date.now();
+  const spamCheck = checkAndRecordChatSpam(room, userKey, username, now);
+  if (spamCheck.blocked) {
+    socket.send(JSON.stringify({
+      type: 'error',
+      message: spamCheck.message,
+      cooldownUntil: spamCheck.until,
+    }));
+    return { updated: Boolean(spamCheck.triggeredAuto), persist: spamCheck.persist };
+  }
+
   room.chatMessages = [...(room.chatMessages || []), {
     id: crypto.randomUUID(),
     username,
     text,
     createdAt: now,
   }].slice(-CHAT_MESSAGE_LIMIT);
-  return true;
+  return { updated: true, persist: true };
 }
 
 function findWinner(board) {
@@ -458,6 +631,7 @@ export class TicTacToeRoom {
         name: roomName,
         visibility: body.visibility,
         names: { X: body.username, O: null },
+        profileIds: { X: typeof body.profileId === 'string' ? body.profileId : null, O: null },
         createdAt: Date.now(),
         expiresAt: Date.now() + ROOM_TTL,
         board: Array(9).fill(null),
@@ -493,6 +667,8 @@ export class TicTacToeRoom {
       const token = crypto.randomUUID();
       room.players.O = token;
       room.names.O = body.username;
+      room.profileIds ||= { X: null, O: null };
+      room.profileIds.O = typeof body.profileId === 'string' ? body.profileId : null;
       room.status = 'playing';
       await this.ctx.storage.put(ROOM_KEY, room);
       await this.ctx.storage.setAlarm(room.expiresAt);
@@ -539,10 +715,22 @@ export class TicTacToeRoom {
       const room = await this.ctx.storage.get(ROOM_KEY);
       const mark = room && attachment ? findPlayerMark(room, attachment.token) : null;
       if (!room || !mark || mark !== attachment.mark) return;
-      if (addRoomChatMessage(room, socket, room.names?.[mark] || `Player ${mark}`, payload)) {
-        await this.ctx.storage.put(ROOM_KEY, room);
-        await this.broadcast();
-      }
+      const profileId = room.profileIds?.[mark] || null;
+      if (await isChatGhostBanned(this.env, profileId)) return;
+      const result = await addRoomChatMessage(
+        room,
+        socket,
+        {
+          userKey: profileId || attachment.token,
+          profileId,
+          username: room.names?.[mark] || `Player ${mark}`,
+          source: 'tictactoe',
+        },
+        payload,
+        this.env,
+      );
+      if (result.persist) await this.ctx.storage.put(ROOM_KEY, room);
+      if (result.updated) await this.broadcast();
       return;
     }
 
@@ -676,8 +864,15 @@ export class ArcadeGameRoom {
         onlineCount: room.players.filter((player) => (
           !player.bot && connectedTokens.has(player.token)
         )).length,
-        maxPlayers: room.game === 'coinflip' ? 2 : MAX_PLAYERS,
+        maxPlayers: ['coinflip', 'space-tap', 'click-speed'].includes(room.game)
+          ? 2
+          : room.game === 'cup-hide'
+            ? (room.matchType === '2v2' ? 4 : 2)
+            : MAX_PLAYERS,
         targetScore: room.targetScore,
+        rounds: room.cupState?.rounds,
+        matchType: room.cupState?.matchType,
+        durationSec: room.tapState?.durationSec,
         mapWidth: room.territory?.width,
         mapHeight: room.territory?.height,
         createdAt: room.createdAt,
@@ -715,6 +910,22 @@ export class ArcadeGameRoom {
         }, 400);
       }
 
+      const isTapGame = body.game === 'space-tap' || body.game === 'click-speed';
+      const durationSec = isTapGame ? (body.durationSec ?? 10) : undefined;
+      if (isTapGame && (!Number.isInteger(durationSec) || durationSec < 5 || durationSec > 30)) {
+        return jsonResponse({ error: 'Choose a round duration between 5 and 30 seconds.' }, 400);
+      }
+
+      const isCupHide = body.game === 'cup-hide';
+      const matchType = isCupHide ? (body.matchType || '1v1') : undefined;
+      if (isCupHide && !['1v1', '2v2'].includes(matchType)) {
+        return jsonResponse({ error: 'Choose 1v1 or 2v2 for Cup Hide.' }, 400);
+      }
+      const rounds = isCupHide ? (body.rounds ?? 6) : undefined;
+      if (isCupHide && (!Number.isInteger(rounds) || rounds < 1 || rounds > 20)) {
+        return jsonResponse({ error: 'Choose between 1 and 20 rounds.' }, 400);
+      }
+
       const botCount = body.game === 'territory' ? body.botCount ?? 0 : 0;
       if (!Number.isInteger(botCount) || botCount < 0 || botCount > 9) {
         return jsonResponse({ error: 'Territory Loop supports up to nine bots.' }, 400);
@@ -739,8 +950,8 @@ export class ArcadeGameRoom {
           error: `Choose map dimensions between ${MIN_TERRITORY_DIMENSION} and ${MAX_TERRITORY_DIMENSION} cells.`,
         }, 400);
       }
-      const mode = body.mode === 'teams' ? 'teams' : 'ffa';
-      const teamCount = mode === 'teams' ? body.teamCount : 0;
+      const mode = isCupHide ? 'teams' : (body.mode === 'teams' ? 'teams' : 'ffa');
+      const teamCount = isCupHide ? 2 : (mode === 'teams' ? body.teamCount : 0);
       if (mode === 'teams' && (!Number.isInteger(teamCount) || teamCount < 2 || teamCount > MAX_TEAMS)) {
         return jsonResponse({ error: 'Choose between two and ten teams.' }, 400);
       }
@@ -811,6 +1022,25 @@ export class ArcadeGameRoom {
         visibility: body.visibility === 'private' ? 'private' : 'public',
         game: body.game,
         targetScore,
+        matchType,
+        tapState: isTapGame
+          ? { status: 'lobby', durationSec, countdownEndsAt: null, endsAt: null, ready: {} }
+          : null,
+        cupState: isCupHide
+          ? {
+            matchType,
+            cupCount: matchType === '2v2' ? 5 : 3,
+            rounds,
+            roundNumber: 0,
+            phase: 'lobby',
+            hidingTeam: 0,
+            hiderPicks: {},
+            seekerPicks: {},
+            teamScores: [0, 0],
+            lastReveal: null,
+            rematchVotes: {},
+          }
+          : null,
         roundNumber: 0,
         lastFlip: null,
         lastGuesses: null,
@@ -837,6 +1067,10 @@ export class ArcadeGameRoom {
         playerId: players[0].id,
         game: room.game,
         targetScore: room.targetScore,
+        durationSec: room.tapState?.durationSec,
+        rounds: room.cupState?.rounds,
+        matchType: room.cupState?.matchType,
+        cupCount: room.cupState?.cupCount,
         mapSize: room.mapSize,
         mapWidth: room.mapWidth,
         mapHeight: room.mapHeight,
@@ -866,11 +1100,19 @@ export class ArcadeGameRoom {
       if (body?.game !== room.game) {
         return jsonResponse({ error: 'That invite code is for a different game.' }, 409);
       }
-      const playerLimit = room.game === 'coinflip' ? 2 : MAX_PLAYERS;
+      const playerLimit = ['coinflip', 'space-tap', 'click-speed'].includes(room.game)
+        ? 2
+        : room.game === 'cup-hide'
+          ? (room.matchType === '2v2' ? 4 : 2)
+          : MAX_PLAYERS;
       if (room.players.length >= playerLimit) {
         const message = room.game === 'coinflip'
           ? 'That Coin Flip room already has two players.'
-          : 'That room is full (10 players and bots maximum).';
+          : playerLimit === 2
+            ? 'That 1v1 room already has two players.'
+            : playerLimit === 4
+              ? 'That 2v2 room already has four players.'
+              : 'That room is full (10 players and bots maximum).';
         return jsonResponse({ error: message }, 409);
       }
 
@@ -914,6 +1156,10 @@ export class ArcadeGameRoom {
         playerId: player.id,
         game: room.game,
         targetScore: room.targetScore,
+        durationSec: room.tapState?.durationSec,
+        rounds: room.cupState?.rounds,
+        matchType: room.cupState?.matchType,
+        cupCount: room.cupState?.cupCount,
         roomName: room.name,
         visibility: room.visibility,
         mode: room.mode,
@@ -969,10 +1215,250 @@ export class ArcadeGameRoom {
     const now = Date.now();
 
     if (payload?.type === 'chat' && typeof payload.text === 'string') {
-      if (addRoomChatMessage(room, socket, player.name, payload)) {
+      if (await isChatGhostBanned(this.env, player.profileId)) return;
+      const result = await addRoomChatMessage(
+        room,
+        socket,
+        {
+          userKey: player.profileId || player.token,
+          profileId: player.profileId,
+          username: player.name,
+          source: room.game,
+        },
+        payload,
+        this.env,
+      );
+      if (result.persist) await this.ctx.storage.put(ROOM_KEY, room);
+      if (result.updated) await this.broadcast();
+      return;
+    }
+
+    if (payload?.type === 'tap-ready') {
+      if (!['space-tap', 'click-speed'].includes(room.game) || !room.tapState) return;
+      if (room.tapState.status !== 'lobby') {
+        socket.send(JSON.stringify({ type: 'error', message: 'The round has already started.' }));
+        return;
+      }
+      room.tapState.ready ||= {};
+      room.tapState.ready[player.id] = true;
+      if (room.players.length === 2 && room.players.every((entry) => room.tapState.ready[entry.id])) {
+        const countdownEndsAt = now + 3_000;
+        const endsAt = countdownEndsAt + room.tapState.durationSec * 1_000;
+        room.tapState.status = 'playing';
+        room.tapState.countdownEndsAt = countdownEndsAt;
+        room.tapState.endsAt = endsAt;
+        room.finished = false;
+        room.winner = null;
+        room.players.forEach((entry) => {
+          entry.score = 0;
+        });
+      }
+      await this.ctx.storage.put(ROOM_KEY, room);
+      await this.scheduleNextAlarm(room);
+      await this.broadcast();
+      return;
+    }
+
+    if (payload?.type === 'tap-score') {
+      if (!['space-tap', 'click-speed'].includes(room.game) || !room.tapState || room.tapState.status !== 'playing') {
+        return;
+      }
+      if (now < room.tapState.countdownEndsAt || now > room.tapState.endsAt + 1_500) {
+        return;
+      }
+      const nextCount = Number(payload.count);
+      const maxAllowed = room.tapState.durationSec * 35;
+      if (!Number.isInteger(nextCount) || nextCount < player.score || nextCount > maxAllowed) {
+        return;
+      }
+      player.score = nextCount;
+      await this.ctx.storage.put(ROOM_KEY, room);
+      await this.broadcast();
+      return;
+    }
+
+    if (payload?.type === 'tap-finish') {
+      if (!['space-tap', 'click-speed'].includes(room.game) || !room.tapState) return;
+      if (room.tapState.status === 'playing' && now >= room.tapState.endsAt) {
+        this.finalizeTapMatch(room);
         await this.ctx.storage.put(ROOM_KEY, room);
         await this.broadcast();
       }
+      return;
+    }
+
+    if (payload?.type === 'tap-rematch') {
+      if (!['space-tap', 'click-speed'].includes(room.game) || !room.finished) {
+        socket.send(JSON.stringify({ type: 'error', message: 'A rematch is not available yet.' }));
+        return;
+      }
+      room.rematchVotes ||= {};
+      room.rematchVotes[player.id] = true;
+      if (room.players.every((entry) => room.rematchVotes[entry.id])) {
+        room.players.forEach((entry) => {
+          entry.score = 0;
+        });
+        room.finished = false;
+        room.winner = null;
+        room.rematchVotes = {};
+        room.tapState = {
+          status: 'lobby',
+          durationSec: room.tapState.durationSec,
+          countdownEndsAt: null,
+          endsAt: null,
+          ready: {},
+        };
+      }
+      await this.ctx.storage.put(ROOM_KEY, room);
+      await this.broadcast();
+      return;
+    }
+
+    if (payload?.type === 'cup-start') {
+      if (room.game !== 'cup-hide' || !room.cupState || room.cupState.phase !== 'lobby') return;
+      if (room.players[0]?.id !== player.id) {
+        socket.send(JSON.stringify({ type: 'error', message: 'Only the room host can start the match.' }));
+        return;
+      }
+      const requiredPerTeam = room.cupState.matchType === '2v2' ? 2 : 1;
+      const team0 = room.players.filter((entry) => entry.team === 0);
+      const team1 = room.players.filter((entry) => entry.team === 1);
+      if (team0.length !== requiredPerTeam || team1.length !== requiredPerTeam) {
+        socket.send(JSON.stringify({
+          type: 'error',
+          message: `Need ${requiredPerTeam} player${requiredPerTeam > 1 ? 's' : ''} on each team to start.`,
+        }));
+        return;
+      }
+      room.cupState.phase = 'hiding';
+      room.cupState.roundNumber = 1;
+      room.cupState.hidingTeam = 0;
+      room.cupState.hiderPicks = {};
+      room.cupState.seekerPicks = {};
+      room.cupState.teamScores = [0, 0];
+      room.cupState.lastReveal = null;
+      room.cupState.rematchVotes = {};
+      room.finished = false;
+      room.winner = null;
+      await this.ctx.storage.put(ROOM_KEY, room);
+      await this.broadcast();
+      return;
+    }
+
+    if (payload?.type === 'cup-pick') {
+      if (room.game !== 'cup-hide' || !room.cupState) return;
+      const cup = payload.cup;
+      if (!Number.isInteger(cup) || cup < 0 || cup >= room.cupState.cupCount) {
+        socket.send(JSON.stringify({ type: 'error', message: 'Choose a valid cup.' }));
+        return;
+      }
+      const { phase, hidingTeam } = room.cupState;
+      if (phase === 'hiding') {
+        if (player.team !== hidingTeam) {
+          socket.send(JSON.stringify({ type: 'error', message: 'Wait while the hiding team picks their cups.' }));
+          return;
+        }
+        if (Object.entries(room.cupState.hiderPicks).some(([playerId, pickedCup]) => (
+          playerId !== player.id && pickedCup === cup
+        ))) {
+          socket.send(JSON.stringify({ type: 'error', message: 'Each teammate must hide under a different cup.' }));
+          return;
+        }
+        room.cupState.hiderPicks[player.id] = cup;
+        const hiders = room.players.filter((entry) => entry.team === hidingTeam);
+        if (hiders.every((entry) => Number.isInteger(room.cupState.hiderPicks[entry.id]))) {
+          room.cupState.phase = 'seeking';
+        }
+      } else if (phase === 'seeking') {
+        const seekingTeam = hidingTeam === 0 ? 1 : 0;
+        if (player.team !== seekingTeam) {
+          socket.send(JSON.stringify({ type: 'error', message: 'Wait while the seeking team guesses.' }));
+          return;
+        }
+        if (Object.entries(room.cupState.seekerPicks).some(([playerId, pickedCup]) => (
+          playerId !== player.id && pickedCup === cup
+        ))) {
+          socket.send(JSON.stringify({ type: 'error', message: 'Each teammate must guess a different cup.' }));
+          return;
+        }
+        room.cupState.seekerPicks[player.id] = cup;
+        const seekers = room.players.filter((entry) => entry.team === seekingTeam);
+        if (seekers.every((entry) => Number.isInteger(room.cupState.seekerPicks[entry.id]))) {
+          const hiderValues = Object.values(room.cupState.hiderPicks);
+          const seekerSet = new Set(Object.values(room.cupState.seekerPicks));
+          let foundCount = 0;
+          let hiddenCount = 0;
+          for (const hiderCup of hiderValues) {
+            if (seekerSet.has(hiderCup)) foundCount += 1;
+            else hiddenCount += 1;
+          }
+          room.cupState.teamScores[seekingTeam] += foundCount;
+          room.cupState.teamScores[hidingTeam] += hiddenCount;
+          room.players.forEach((entry) => {
+            entry.score = room.cupState.teamScores[entry.team] || 0;
+          });
+          room.cupState.lastReveal = {
+            roundNumber: room.cupState.roundNumber,
+            hidingTeam,
+            hiderPicks: { ...room.cupState.hiderPicks },
+            seekerPicks: { ...room.cupState.seekerPicks },
+            foundCount,
+            hiddenCount,
+          };
+          if (room.cupState.roundNumber >= room.cupState.rounds) {
+            room.cupState.phase = 'finished';
+            room.finished = true;
+            const [score0, score1] = room.cupState.teamScores;
+            room.winner = score0 === score1 ? 'draw' : (score0 > score1 ? { team: 0 } : { team: 1 });
+          } else {
+            room.cupState.phase = 'reveal';
+          }
+        }
+      } else {
+        socket.send(JSON.stringify({ type: 'error', message: 'Cup picks are not open right now.' }));
+        return;
+      }
+      await this.ctx.storage.put(ROOM_KEY, room);
+      await this.broadcast();
+      return;
+    }
+
+    if (payload?.type === 'cup-next') {
+      if (room.game !== 'cup-hide' || !room.cupState || room.cupState.phase !== 'reveal') return;
+      room.cupState.roundNumber += 1;
+      room.cupState.hidingTeam = room.cupState.hidingTeam === 0 ? 1 : 0;
+      room.cupState.phase = 'hiding';
+      room.cupState.hiderPicks = {};
+      room.cupState.seekerPicks = {};
+      await this.ctx.storage.put(ROOM_KEY, room);
+      await this.broadcast();
+      return;
+    }
+
+    if (payload?.type === 'cup-rematch') {
+      if (room.game !== 'cup-hide' || !room.cupState || room.cupState.phase !== 'finished') {
+        socket.send(JSON.stringify({ type: 'error', message: 'A rematch is not available yet.' }));
+        return;
+      }
+      room.cupState.rematchVotes ||= {};
+      room.cupState.rematchVotes[player.id] = true;
+      if (room.players.every((entry) => room.cupState.rematchVotes[entry.id])) {
+        room.cupState.phase = 'hiding';
+        room.cupState.roundNumber = 1;
+        room.cupState.hidingTeam = 0;
+        room.cupState.hiderPicks = {};
+        room.cupState.seekerPicks = {};
+        room.cupState.teamScores = [0, 0];
+        room.cupState.lastReveal = null;
+        room.cupState.rematchVotes = {};
+        room.finished = false;
+        room.winner = null;
+        room.players.forEach((entry) => {
+          entry.score = 0;
+        });
+      }
+      await this.ctx.storage.put(ROOM_KEY, room);
+      await this.broadcast();
       return;
     }
 
@@ -1064,6 +1550,18 @@ export class ArcadeGameRoom {
       if (room.game === 'voxel-shooter' && room.players.some((entry) => entry.kills > 0)) {
         socket.send(JSON.stringify({ type: 'error', message: 'Teams are locked after the first elimination.' }));
         return;
+      }
+      if (room.game === 'cup-hide') {
+        if (room.cupState?.phase !== 'lobby') {
+          socket.send(JSON.stringify({ type: 'error', message: 'Teams are locked once the match starts.' }));
+          return;
+        }
+        const maxPerTeam = room.cupState.matchType === '2v2' ? 2 : 1;
+        const targetCount = room.players.filter((entry) => entry.id !== player.id && entry.team === payload.team).length;
+        if (targetCount >= maxPerTeam) {
+          socket.send(JSON.stringify({ type: 'error', message: `Team ${payload.team + 1} is already full.` }));
+          return;
+        }
       }
 
       player.team = payload.team;
@@ -1270,10 +1768,32 @@ export class ArcadeGameRoom {
         delete player.respawnAt;
       }
     }
+    if (
+      ['space-tap', 'click-speed'].includes(room.game)
+      && room.tapState?.status === 'playing'
+      && room.tapState.endsAt
+      && now >= room.tapState.endsAt
+    ) {
+      this.finalizeTapMatch(room);
+    }
     room.lastTickAt = now;
     await this.ctx.storage.put(ROOM_KEY, room);
     await this.broadcast();
     await this.scheduleNextAlarm(room);
+  }
+
+  finalizeTapMatch(room) {
+    if (!room.tapState || room.finished) return;
+    room.tapState.status = 'finished';
+    room.finished = true;
+    const [first, second] = room.players;
+    if (!second) {
+      room.winner = first?.id || null;
+    } else if (first.score === second.score) {
+      room.winner = 'draw';
+    } else {
+      room.winner = first.score > second.score ? first.id : second.id;
+    }
   }
 
   async scheduleNextAlarm(room) {
@@ -1282,7 +1802,12 @@ export class ArcadeGameRoom {
     const respawn = room.players
       .filter((player) => player.respawnAt)
       .reduce((next, player) => Math.min(next, player.respawnAt), room.expiresAt);
-    await this.ctx.storage.setAlarm(Math.min(botTick, respawn, room.expiresAt));
+    const tapEnds = ['space-tap', 'click-speed'].includes(room.game)
+      && room.tapState?.status === 'playing'
+      && room.tapState.endsAt
+      ? room.tapState.endsAt
+      : room.expiresAt;
+    await this.ctx.storage.setAlarm(Math.min(botTick, respawn, tapEnds, room.expiresAt));
   }
 
   async removeDirectory(code) {
@@ -1344,8 +1869,11 @@ export class ArcadeGameRoom {
       mapHeight: room.territory?.height,
       mode: room.mode,
       teamCount: room.teamCount,
-      teamScores: getTeamScores(room.players, room.teamCount),
+      teamScores: room.game === 'cup-hide' && room.cupState
+        ? room.cupState.teamScores
+        : getTeamScores(room.players, room.teamCount),
       targetScore: room.targetScore,
+      tapState: room.tapState || null,
       roundNumber: room.roundNumber,
       lastFlip: room.lastFlip,
       lastGuesses: room.lastGuesses,
@@ -1356,8 +1884,34 @@ export class ArcadeGameRoom {
       chatMessages: room.chatMessages || [],
     };
     for (const socket of sockets) {
+      const attachment = socket.deserializeAttachment() || {};
+      const viewer = room.players.find((entry) => entry.token === attachment.token);
+      let cupStatePayload;
+      if (room.game === 'cup-hide' && room.cupState) {
+        const { cupState } = room;
+        const canSeeHiderPicks = cupState.phase === 'reveal'
+          || cupState.phase === 'finished'
+          || (viewer && viewer.team === cupState.hidingTeam);
+        const canSeeSeekerPicks = cupState.phase === 'reveal'
+          || cupState.phase === 'finished'
+          || (viewer && viewer.team !== cupState.hidingTeam);
+        cupStatePayload = {
+          matchType: cupState.matchType,
+          cupCount: cupState.cupCount,
+          rounds: cupState.rounds,
+          roundNumber: cupState.roundNumber,
+          phase: cupState.phase,
+          hidingTeam: cupState.hidingTeam,
+          teamScores: cupState.teamScores,
+          hiderPickedIds: Object.keys(cupState.hiderPicks || {}),
+          seekerPickedIds: Object.keys(cupState.seekerPicks || {}),
+          hiderPicks: canSeeHiderPicks ? cupState.hiderPicks : {},
+          seekerPicks: canSeeSeekerPicks ? cupState.seekerPicks : {},
+          lastReveal: cupState.lastReveal,
+          rematchVotes: cupState.rematchVotes || {},
+        };
+      }
       if (room.game === 'territory' && room.territory) {
-        const attachment = socket.deserializeAttachment() || {};
         const needsFullMap = !Number.isInteger(attachment.territoryRevision)
           || attachment.territoryRevision < room.territory.revision - 1;
         const territory = {
@@ -1374,7 +1928,10 @@ export class ArcadeGameRoom {
           territoryRevision: room.territory.revision,
         });
       } else {
-        socket.send(JSON.stringify(state));
+        socket.send(JSON.stringify({
+          ...state,
+          ...(cupStatePayload ? { cupState: cupStatePayload } : {}),
+        }));
       }
     }
   }
@@ -1434,6 +1991,27 @@ export class ArcadeChatRoom {
     }));
     if (!response.ok) throw new Error('Could not verify Arcade chat ban status.');
     return (await response.json()).isBanned === true;
+  }
+
+  async checkGlobalCooldown(profileId) {
+    const response = await this.getDirectory().fetch(new Request('https://directory/chat/admin/global-cooldown-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileId }),
+    }));
+    if (!response.ok) throw new Error('Could not verify Arcade chat cooldown status.');
+    return (await response.json()).cooldown || null;
+  }
+
+  async listGlobalCooldowns(profileId) {
+    const response = await this.getDirectory().fetch(new Request('https://directory/chat/admin/global-cooldowns', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileId }),
+    }));
+    if (!response.ok) throw new Error('Could not load chat-wide cooldowns.');
+    const result = await response.json();
+    return result.cooldowns || [];
   }
 
   async fetch(request) {
@@ -1579,12 +2157,25 @@ export class ArcadeChatRoom {
     }
 
     const targetProfileId = details.targetProfileId;
-    if (['kick', 'ban', 'unban', 'mute', 'unmute', 'global-ban'].includes(action)) {
+    if (['kick', 'ban', 'unban', 'mute', 'unmute', 'global-ban', 'global-ghost-ban'].includes(action)) {
       if (!CHAT_PROFILE_ID_PATTERN.test(targetProfileId || '') || targetProfileId === actorProfileId) {
         return { success: false, status: 400, error: 'Choose another valid Arcade profile.' };
       }
       if (!isAdmin) {
         return { success: false, status: 403, error: 'Chat administrator access is required for member moderation.' };
+      }
+    }
+    if (['cooldown', 'clear-cooldown'].includes(action)) {
+      if (!CHAT_PROFILE_ID_PATTERN.test(targetProfileId || '') || targetProfileId === actorProfileId) {
+        return { success: false, status: 400, error: 'Choose another valid Arcade profile.' };
+      }
+    }
+    if (['global-cooldown', 'clear-global-cooldown'].includes(action)) {
+      if (!isAdmin) {
+        return { success: false, status: 403, error: 'Chat administrator access is required for chat-wide cooldowns.' };
+      }
+      if (!CHAT_PROFILE_ID_PATTERN.test(targetProfileId || '') || targetProfileId === actorProfileId) {
+        return { success: false, status: 400, error: 'Choose another valid Arcade profile.' };
       }
     }
 
@@ -1598,11 +2189,12 @@ export class ArcadeChatRoom {
         return { success: false, status: 404, error: 'That message is no longer in the room.' };
       }
       room.messages = remaining;
-    } else if (action === 'kick' || action === 'ban' || action === 'global-ban') {
-      if (action === 'global-ban') {
+    } else if (action === 'kick' || action === 'ban' || action === 'global-ban' || action === 'global-ghost-ban') {
+      if (action === 'global-ban' || action === 'global-ghost-ban') {
         const target = this.ctx.getWebSockets()
           .find((socket) => socket.deserializeAttachment()?.profileId === targetProfileId);
-        const response = await this.getDirectory().fetch(new Request('https://directory/chat/admin/global-ban', {
+        const directoryAction = action === 'global-ghost-ban' ? 'global-ghost-ban' : 'global-ban';
+        const response = await this.getDirectory().fetch(new Request(`https://directory/chat/admin/${directoryAction}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1614,7 +2206,7 @@ export class ArcadeChatRoom {
         }));
         if (!response.ok) {
           const result = await response.json();
-          return { success: false, status: response.status, error: result.error || 'Could not ban this profile.' };
+          return { success: false, status: response.status, error: result.error || 'Could not update this profile ban.' };
         }
       } else if (action === 'ban') {
         const target = this.ctx.getWebSockets()
@@ -1632,13 +2224,15 @@ export class ArcadeChatRoom {
         return { success: false, status: 404, error: 'That member is no longer in this room.' };
       }
 
-      const targets = this.ctx.getWebSockets().filter((socket) => (
-        socket.readyState === 1
-        && socket.deserializeAttachment()?.profileId === targetProfileId
-      ));
-      for (const socket of targets) socket.close(4003, action === 'ban' || action === 'global-ban'
-        ? 'Banned from Arcade chat'
-        : 'Removed from this chat room');
+      if (action !== 'global-ghost-ban') {
+        const targets = this.ctx.getWebSockets().filter((socket) => (
+          socket.readyState === 1
+          && socket.deserializeAttachment()?.profileId === targetProfileId
+        ));
+        for (const socket of targets) socket.close(4003, action === 'ban' || action === 'global-ban'
+          ? 'Banned from Arcade chat'
+          : 'Removed from this chat room');
+      }
     } else if (action === 'unban') {
       room.bannedUsers = (room.bannedUsers || []).filter((entry) => entry.profileId !== targetProfileId);
       room.kickedUsers = (room.kickedUsers || []).filter((profileId) => profileId !== targetProfileId);
@@ -1657,6 +2251,69 @@ export class ArcadeChatRoom {
           username: target.deserializeAttachment()?.username || 'Arcade member',
           mutedAt: Date.now(),
         });
+      }
+    } else if (action === 'cooldown' || action === 'clear-cooldown') {
+      if (!isAdmin && await this.isChatAdmin(targetProfileId)) {
+        return { success: false, status: 403, error: 'Hosts cannot place a cooldown on a chat administrator.' };
+      }
+      const now = Date.now();
+      pruneCooldowns(room, now);
+      room.cooldownUsers = (room.cooldownUsers || []).filter((entry) => entry.profileId !== targetProfileId);
+      if (action === 'cooldown') {
+        const durationSec = Number(details.durationSec ?? 30);
+        if (!Number.isInteger(durationSec) || durationSec < MIN_MANUAL_COOLDOWN_SEC || durationSec > MAX_MANUAL_COOLDOWN_SEC) {
+          return {
+            success: false,
+            status: 400,
+            error: `Choose a cooldown between ${MIN_MANUAL_COOLDOWN_SEC} and ${MAX_MANUAL_COOLDOWN_SEC} seconds.`,
+          };
+        }
+        const target = this.ctx.getWebSockets()
+          .find((socket) => socket.deserializeAttachment()?.profileId === targetProfileId);
+        if (!target) {
+          return { success: false, status: 404, error: 'That member is no longer in this room.' };
+        }
+        const actorSocket = this.ctx.getWebSockets()
+          .find((socket) => socket.deserializeAttachment()?.profileId === actorProfileId);
+        room.cooldownUsers.push({
+          profileId: targetProfileId,
+          userKey: targetProfileId,
+          username: target.deserializeAttachment()?.username || 'Arcade member',
+          until: now + durationSec * 1000,
+          kind: 'manual',
+          byRole: isAdmin ? 'admin' : 'host',
+          byUsername: actorSocket?.deserializeAttachment()?.username || (isAdmin ? 'Admin' : room.owner),
+        });
+      }
+    } else if (action === 'global-cooldown' || action === 'clear-global-cooldown') {
+      const durationSec = Number(details.durationSec ?? 30);
+      if (action === 'global-cooldown'
+        && (!Number.isInteger(durationSec) || durationSec < MIN_MANUAL_COOLDOWN_SEC || durationSec > MAX_MANUAL_COOLDOWN_SEC)) {
+        return {
+          success: false,
+          status: 400,
+          error: `Choose a cooldown between ${MIN_MANUAL_COOLDOWN_SEC} and ${MAX_MANUAL_COOLDOWN_SEC} seconds.`,
+        };
+      }
+      const target = this.ctx.getWebSockets()
+        .find((socket) => socket.deserializeAttachment()?.profileId === targetProfileId);
+      const response = await this.getDirectory().fetch(new Request(
+        `https://directory/chat/admin/${action === 'global-cooldown' ? 'global-cooldown-set' : 'global-cooldown-clear'}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            profileId: actorProfileId,
+            username: '',
+            targetProfileId,
+            targetUsername: target?.deserializeAttachment()?.username || 'Arcade member',
+            durationSec,
+          }),
+        },
+      ));
+      if (!response.ok) {
+        const result = await response.json();
+        return { success: false, status: response.status, error: result.error || 'Could not update the chat-wide cooldown.' };
       }
     } else if (action === 'lock') {
       if (typeof details.locked !== 'boolean') {
@@ -1696,7 +2353,24 @@ export class ArcadeChatRoom {
         if (socket.readyState === 1) socket.close(4004, 'This chat room was closed.');
       }
       return { success: true, closed: true };
-    } else if (!['kick', 'ban', 'global-ban', 'delete-message', 'unban', 'mute', 'unmute'].includes(action)) {
+    } else if (![
+      'kick',
+      'ban',
+      'global-ban',
+      'global-ghost-ban',
+      'delete-message',
+      'unban',
+      'mute',
+      'unmute',
+      'cooldown',
+      'clear-cooldown',
+      'global-cooldown',
+      'clear-global-cooldown',
+      'lock',
+      'update-room',
+      'transfer-host',
+      'close-room',
+    ].includes(action)) {
       return { success: false, status: 400, error: 'Choose a supported room action.' };
     }
 
@@ -1749,10 +2423,6 @@ export class ArcadeChatRoom {
       socket.send(JSON.stringify({ type: 'error', message: 'Send a text chat message.' }));
       return;
     }
-    if ((room.mutedUsers || []).some((entry) => entry.profileId === attachment.profileId)) {
-      socket.send(JSON.stringify({ type: 'error', message: 'You are muted in this chat room.' }));
-      return;
-    }
 
     if (payload.text.length > 1_000) {
       socket.send(JSON.stringify({ type: 'error', message: 'Messages must be between 1 and 500 characters.' }));
@@ -1764,9 +2434,55 @@ export class ArcadeChatRoom {
       return;
     }
 
+    if (await isChatGhostBanned(this.env, attachment.profileId)) return;
+
+    const callMatch = text.match(CALL_ADMIN_COMMAND_PATTERN);
+    if (callMatch) {
+      const result = await triggerCallAdmin(this.env, {
+        profileId: attachment.profileId,
+        callerKey: attachment.profileId,
+        username: attachment.username,
+        roomCode: room.code,
+        roomName: room.name,
+        source: 'after-hours-chat',
+        reason: (callMatch[2] || '').trim(),
+      });
+      socket.send(JSON.stringify({
+        type: result.ok ? 'system' : 'error',
+        message: result.message,
+        ...(result.cooldownUntil ? { callAdminCooldownUntil: result.cooldownUntil } : {}),
+      }));
+      return;
+    }
+
+    if ((room.mutedUsers || []).some((entry) => entry.profileId === attachment.profileId)) {
+      socket.send(JSON.stringify({ type: 'error', message: 'You are muted in this chat room.' }));
+      return;
+    }
+
+    const globalCooldown = await this.checkGlobalCooldown(attachment.profileId);
+    if (globalCooldown) {
+      const remainingSec = Math.max(1, Math.ceil((globalCooldown.until - Date.now()) / 1000));
+      socket.send(JSON.stringify({
+        type: 'error',
+        message: `You are on a chat-wide cooldown (${formatCooldownDuration(remainingSec)} remaining).`,
+        cooldownUntil: globalCooldown.until,
+      }));
+      return;
+    }
+
     const now = Date.now();
-    if (now - attachment.lastMessageAt < CHAT_MESSAGE_INTERVAL) {
-      socket.send(JSON.stringify({ type: 'error', message: 'Please wait a moment before sending another message.' }));
+    const spamCheck = checkAndRecordChatSpam(room, attachment.profileId, attachment.username, now);
+    if (spamCheck.blocked) {
+      if (spamCheck.persist) {
+        await this.ctx.storage.put('chat-room', room);
+        await this.broadcast();
+      }
+      socket.send(JSON.stringify({
+        type: 'error',
+        message: spamCheck.message,
+        cooldownUntil: spamCheck.until,
+      }));
       return;
     }
 
@@ -1833,6 +2549,15 @@ export class ArcadeChatRoom {
         });
       }
     }
+    const now = Date.now();
+    pruneCooldowns(room, now);
+    const adminAttachment = sockets
+      .map((candidate) => candidate.deserializeAttachment())
+      .find((attachment) => attachment?.isAdmin === true);
+    const globalCooldowns = adminAttachment
+      ? await this.listGlobalCooldowns(adminAttachment.profileId)
+      : [];
+    const globalCooldownByProfile = new Map(globalCooldowns.map((entry) => [entry.profileId, entry]));
     const state = {
       type: 'state',
       room: this.publicRoom(room),
@@ -1842,10 +2567,13 @@ export class ArcadeChatRoom {
       const attachment = candidate.deserializeAttachment();
       const isAdmin = attachment?.isAdmin === true;
       const isOwner = attachment?.profileId === room.ownerId;
+      const myCooldown = (room.cooldownUsers || []).find((entry) => entry.profileId === attachment?.profileId);
+      const myGlobalCooldown = globalCooldownByProfile.get(attachment?.profileId);
       candidate.send(JSON.stringify({
         ...state,
         isAdmin,
         isOwner,
+        myCooldownUntil: Math.max(myCooldown?.until || 0, myGlobalCooldown?.until || 0) || null,
         members: [...members.values()].map((member) => (
           isAdmin
             ? member
@@ -1853,6 +2581,12 @@ export class ArcadeChatRoom {
               ? { profileId: member.profileId, username: member.username, isOwner: member.isOwner }
               : { username: member.username, isOwner: member.isOwner }
         )),
+        ...(isAdmin || isOwner ? {
+          cooldownMembers: room.cooldownUsers || [],
+        } : {}),
+        ...(isAdmin ? {
+          globalCooldownMembers: globalCooldowns,
+        } : {}),
         ...(isAdmin ? {
           bannedMembers: [
             ...(room.bannedUsers || []),

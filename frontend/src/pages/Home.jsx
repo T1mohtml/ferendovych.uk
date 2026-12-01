@@ -141,7 +141,7 @@ function SkidBanner() {
   );
 }
 
-export default function Home() {
+export default function Home({ arcadeLinkEnabled = false }) {
   const skillLinks = {
     React: 'https://react.dev/',
     JavaScript: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript',
@@ -221,6 +221,20 @@ export default function Home() {
           >
             Sign My GuestBook 📖
           </motion.button>
+
+          {arcadeLinkEnabled && (
+            <motion.a
+              href="/arcade"
+              style={{ ...styles.guestbookButton, marginTop: '0.5rem', textDecoration: 'none' }}
+              initial={{ opacity: 0, scale: 0.8 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.5, delay: 0.9, ease: 'easeOut' }}
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.95 }}
+            >
+              Visit the Arcade 🎮
+            </motion.a>
+          )}
           
           {/* Scroll Down Indicator */}
           <motion.div

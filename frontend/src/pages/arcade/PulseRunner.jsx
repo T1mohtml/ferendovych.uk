@@ -351,6 +351,7 @@ export default function PulseRunner() {
   useEffect(() => {
     if (phase !== 'playing') return undefined;
     const onKeyDown = (event) => {
+      if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
       if (!['Space', 'ArrowUp', 'KeyW'].includes(event.code)) return;
       event.preventDefault();
       if (!event.repeat) inputRef.current.jumpPressed = true;

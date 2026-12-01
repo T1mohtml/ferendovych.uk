@@ -1,146 +1,73 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useArcadeProfile } from './ArcadeProfileContext.js';
+import { useAfterHoursChat } from './AfterHoursChatContext.js';
+import ArcadeRules from './ArcadeRules.jsx';
 
-function getErrorMessage(error) {
-  return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
-}
-
-export default function ArcadeChat() {
+export default function ArcadeChat({ initialJoinCode = '', onClearInitialJoinCode }) {
   const { user } = useArcadeProfile();
-  const [rooms, setRooms] = useState([]);
+  const {
+    rooms,
+    room,
+    snapshot,
+    error,
+    systemNotices,
+    cooldownUntil,
+    busy,
+    connected,
+    connect,
+    requestRoom,
+    leaveRoom,
+    sendMessage,
+    manageRoom,
+  } = useAfterHoursChat();
+
   const [name, setName] = useState('');
   const [visibility, setVisibility] = useState('public');
   const [editRoomName, setEditRoomName] = useState('');
   const [editVisibility, setEditVisibility] = useState('public');
   const [roomCode, setRoomCode] = useState('');
-  const [room, setRoom] = useState(null);
-  const [snapshot, setSnapshot] = useState(null);
   const [draft, setDraft] = useState('');
-  const [error, setError] = useState('');
   const [copyMessage, setCopyMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [connected, setConnected] = useState(false);
-  const socketRef = useRef(null);
-
-  useEffect(() => () => socketRef.current?.close(), []);
+  const [cooldownSeconds, setCooldownSeconds] = useState(30);
+  const [cooldownScope, setCooldownScope] = useState('room');
+  const [nowMs, setNowMs] = useState(Date.now());
 
   useEffect(() => {
-    let active = true;
-    const loadRooms = async () => {
-      try {
-        const response = await fetch('/api/chat?rooms=public');
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || 'Could not load chat rooms.');
-        if (active) setRooms(result.rooms || []);
-      } catch (requestError) {
-        if (active) setError(getErrorMessage(requestError));
-      }
-    };
-    loadRooms();
-    const interval = window.setInterval(loadRooms, 15_000);
-    return () => {
-      active = false;
-      window.clearInterval(interval);
-    };
-  }, []);
-
-  const connect = (code) => {
-    socketRef.current?.close();
-    setSnapshot(null);
-    setConnected(false);
-    setError('');
-    const url = new URL('/api/chat', window.location.href);
-    url.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    url.searchParams.set('code', code);
-    const socket = new WebSocket(url);
-    socketRef.current = socket;
-    socket.addEventListener('open', () => {
-      if (socketRef.current === socket) setConnected(true);
-    });
-    socket.addEventListener('message', (event) => {
-      if (socketRef.current !== socket) return;
-      let message;
-      try {
-        message = JSON.parse(event.data);
-      } catch {
-        setError('The room sent an unreadable update. Reconnect to continue.');
-        return;
-      }
-      if (message.type === 'state') {
-        setSnapshot(message);
-        setError('');
-      } else if (message.type === 'error') {
-        setError(message.message);
-      }
-    });
-    socket.addEventListener('error', () => {
-      if (socketRef.current === socket) {
-        setError('Could not connect to that chat room. Check your profile and connection.');
-      }
-    });
-    socket.addEventListener('close', (event) => {
-      if (socketRef.current !== socket) return;
-      setConnected(false);
-      if (event.code === 4003) setError('You were removed or banned from this chat room.');
-      if (event.code === 4004) {
-        socketRef.current = null;
-        setRoom(null);
-        setSnapshot(null);
-        setError('This chat room was closed by its host or a chat administrator.');
-      }
-    });
-  };
-
-  const requestRoom = async (action, code = '') => {
-    setBusy(true);
-    setError('');
-    try {
-      const response = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(action === 'create'
-          ? { action, name, visibility }
-          : { action, code }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Could not open that chat room.');
-      const joinedRoom = result.room;
-      setRoom(joinedRoom);
-      setRoomCode(joinedRoom.code);
-      setEditRoomName(joinedRoom.name);
-      setEditVisibility(joinedRoom.visibility);
-      connect(joinedRoom.code);
-    } catch (requestError) {
-      setError(getErrorMessage(requestError));
-    } finally {
-      setBusy(false);
+    if (snapshot?.room) {
+      setEditRoomName(snapshot.room.name);
+      setEditVisibility(snapshot.room.visibility);
+    } else if (room) {
+      setEditRoomName(room.name);
+      setEditVisibility(room.visibility);
     }
-  };
+  }, [room, snapshot?.room]);
 
-  const leaveRoom = () => {
-    const socket = socketRef.current;
-    socketRef.current = null;
-    socket?.close();
-    setRoom(null);
-    setSnapshot(null);
-    setConnected(false);
-    setDraft('');
-    setError('');
-    setCopyMessage('');
-  };
+  useEffect(() => {
+    if (!initialJoinCode || !user) return;
+    if (room?.code !== initialJoinCode) {
+      requestRoom('join', { code: initialJoinCode });
+    }
+    onClearInitialJoinCode?.();
+  }, [initialJoinCode, onClearInitialJoinCode, requestRoom, room?.code, user]);
 
-  const sendMessage = () => {
-    const text = draft.trim();
-    const socket = socketRef.current;
-    if (!text || socket?.readyState !== WebSocket.OPEN) return;
-    socket.send(JSON.stringify({ type: 'chat', text }));
-    setDraft('');
-  };
+  useEffect(() => {
+    if (cooldownUntil <= Date.now()) return undefined;
+    setNowMs(Date.now());
+    const interval = window.setInterval(() => {
+      const current = Date.now();
+      setNowMs(current);
+      if (current >= cooldownUntil) window.clearInterval(interval);
+    }, 300);
+    return () => window.clearInterval(interval);
+  }, [cooldownUntil]);
 
-  const manageRoom = (action, details = {}) => {
-    const socket = socketRef.current;
-    if (socket?.readyState !== WebSocket.OPEN) return;
-    socket.send(JSON.stringify({ type: 'manage', action, ...details }));
+  const cooldownRemainingSec = cooldownUntil > nowMs
+    ? Math.ceil((cooldownUntil - nowMs) / 1000)
+    : 0;
+
+  const handleSend = () => {
+    if (!draft.trim()) return;
+    if (sendMessage(draft)) setDraft('');
   };
 
   const closeRoom = () => {
@@ -157,6 +84,15 @@ export default function ArcadeChat() {
       manageRoom(scope === 'global' ? 'global-ban' : 'ban', {
         targetProfileId: member.profileId,
         ...(scope === 'global' ? { targetUsername: member.username } : {}),
+      });
+    }
+  };
+
+  const ghostBanMember = (member) => {
+    if (window.confirm(`Silently discard ${member.username}'s messages across Arcade chat? They will not see an error.`)) {
+      manageRoom('global-ghost-ban', {
+        targetProfileId: member.profileId,
+        targetUsername: member.username,
       });
     }
   };
@@ -179,7 +115,8 @@ export default function ArcadeChat() {
         <div>
           <h2 id="arcade-chat-title">After-hours chat</h2>
           <p className="arcade-game-description">
-            Make a public hangout or share a private room code. Rooms have no app-set member limit.
+            Make a public hangout or share a private room code. Your connection stays active even while playing other games!
+            Type <code>/calladmin</code> or <code>/kaldadmin</code> to ping online admins (once every 5 minutes).
           </p>
         </div>
       </div>
@@ -211,7 +148,7 @@ export default function ArcadeChat() {
             <button
               type="button"
               className="arcade-button"
-              onClick={() => requestRoom('create')}
+              onClick={() => requestRoom('create', { name, visibility })}
               disabled={!user || busy || name.trim().length < 2}
             >
               {busy ? 'Opening room…' : 'Create chat room'}
@@ -221,7 +158,7 @@ export default function ArcadeChat() {
             className="arcade-join-room"
             onSubmit={(event) => {
               event.preventDefault();
-              requestRoom('join', roomCode);
+              requestRoom('join', { code: roomCode });
             }}
           >
             <label htmlFor="arcade-chat-room-code">Join with a room code</label>
@@ -253,7 +190,7 @@ export default function ArcadeChat() {
                     <button
                       type="button"
                       className="arcade-button"
-                      onClick={() => requestRoom('join', publicRoom.code)}
+                      onClick={() => requestRoom('join', { code: publicRoom.code })}
                       disabled={!user || busy}
                     >
                       Join
@@ -305,8 +242,30 @@ export default function ArcadeChat() {
                     )}
                   </li>
                 ))}
-                {!snapshot?.messages?.length && <li className="arcade-note">No messages yet. Start the conversation.</li>}
+                {systemNotices.map((notice) => (
+                  <li key={notice.id} className="arcade-chat-system-notice">
+                    <div>
+                      <strong>System</strong>
+                      <time dateTime={new Date(notice.createdAt).toISOString()}>
+                        {new Date(notice.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      </time>
+                    </div>
+                    <p>{notice.text}</p>
+                  </li>
+                ))}
+                {!snapshot?.messages?.length && !systemNotices.length && (
+                  <li className="arcade-note">No messages yet. Start the conversation.</li>
+                )}
               </ol>
+
+              {cooldownRemainingSec > 0 && (
+                <div className="arcade-chat-status-strip">
+                  <span className="arcade-cooldown-pill">
+                    Chat cooldown active: {cooldownRemainingSec}s remaining
+                  </span>
+                </div>
+              )}
+
               <div className="arcade-chat-send">
                 <label className="arcade-sr-only" htmlFor="arcade-chat-message">Message this room</label>
                 <input
@@ -314,52 +273,156 @@ export default function ArcadeChat() {
                   value={draft}
                   onChange={(event) => setDraft(event.target.value)}
                   maxLength={500}
-                  placeholder="Say something…"
+                  placeholder={cooldownRemainingSec > 0 ? `Cooldown (${cooldownRemainingSec}s)…` : 'Say something, or type /calladmin or /kaldadmin…'}
                   disabled={!connected}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
                       event.preventDefault();
-                      sendMessage();
+                      handleSend();
                     }
                   }}
                 />
-                <button type="button" className="arcade-button" onClick={sendMessage} disabled={!connected || !draft.trim()}>
+                <button
+                  type="button"
+                  className="arcade-button"
+                  onClick={handleSend}
+                  disabled={!connected || !draft.trim() || cooldownRemainingSec > 0}
+                >
                   Send
                 </button>
               </div>
             </section>
             <aside className="arcade-chat-members" aria-label="Room members">
               <h3>Here now · {snapshot?.members?.length || 0}</h3>
+              {canManageRoom && (
+                <div className="arcade-cooldown-picker">
+                  <label htmlFor="arcade-cooldown-duration">Manual cooldown (5–3600 seconds)</label>
+                  <input
+                    id="arcade-cooldown-duration"
+                    type="number"
+                    min="5"
+                    max="3600"
+                    step="1"
+                    value={cooldownSeconds}
+                    onChange={(event) => setCooldownSeconds(event.target.value === '' ? '' : Number(event.target.value))}
+                  />
+                  {snapshot?.isAdmin && (
+                    <>
+                      <label htmlFor="arcade-cooldown-scope">Apply to</label>
+                      <select
+                        id="arcade-cooldown-scope"
+                        value={cooldownScope}
+                        onChange={(event) => setCooldownScope(event.target.value)}
+                      >
+                        <option value="room">This room</option>
+                        <option value="global">All After-hours rooms</option>
+                      </select>
+                    </>
+                  )}
+                </div>
+              )}
               <ul>
-                {(snapshot?.members || []).map((member, index) => (
-                  <li key={member.profileId || `${member.username}-${index}`}>
-                    <span>
-                      {member.username}
-                      {member.isOwner ? ' · host' : ''}
-                      {snapshot?.isAdmin && member.isAdmin ? ' · admin' : ''}
-                    </span>
-                    {snapshot?.isAdmin && member.profileId !== user?.id && member.profileId && (
-                      <div className="arcade-chat-member-actions">
-                        <button type="button" className="arcade-chat-kick" onClick={() => manageRoom('kick', { targetProfileId: member.profileId })}>
-                          Kick
-                        </button>
-                        <button type="button" className="arcade-chat-kick" onClick={() => banMember(member, 'room')}>
-                          Ban room
-                        </button>
-                        <button type="button" className="arcade-chat-kick" onClick={() => manageRoom(
-                          (snapshot.mutedMembers || []).some((entry) => entry.profileId === member.profileId) ? 'unmute' : 'mute',
-                          { targetProfileId: member.profileId },
-                        )}>
-                          {(snapshot.mutedMembers || []).some((entry) => entry.profileId === member.profileId) ? 'Unmute' : 'Mute'}
-                        </button>
-                        <button type="button" className="arcade-chat-kick" onClick={() => banMember(member, 'global')}>
-                          Ban all chat
-                        </button>
-                      </div>
-                    )}
-                  </li>
-                ))}
+                {(snapshot?.members || []).map((member, index) => {
+                  const activeCooldown = (cooldownScope === 'global'
+                    ? (snapshot?.globalCooldownMembers || [])
+                    : (snapshot?.cooldownMembers || [])).find(
+                    (entry) => entry.profileId === member.profileId && entry.until > nowMs,
+                  );
+                  return (
+                    <li key={member.profileId || `${member.username}-${index}`}>
+                      <span>
+                        {member.username}
+                        {member.isOwner ? ' · host' : ''}
+                        {snapshot?.isAdmin && member.isAdmin ? ' · admin' : ''}
+                      </span>
+                      {canManageRoom && member.profileId !== user?.id && member.profileId && (
+                        <div className="arcade-chat-member-actions">
+                          {activeCooldown ? (
+                            <button
+                              type="button"
+                              className="arcade-chat-moderation-button"
+                              onClick={() => manageRoom(
+                                cooldownScope === 'global' ? 'clear-global-cooldown' : 'clear-cooldown',
+                                { targetProfileId: member.profileId },
+                              )}
+                            >
+                              Clear cooldown
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="arcade-chat-moderation-button"
+                              disabled={!Number.isInteger(cooldownSeconds) || cooldownSeconds < 5 || cooldownSeconds > 3600}
+                              onClick={() => manageRoom(cooldownScope === 'global' ? 'global-cooldown' : 'cooldown', {
+                                targetProfileId: member.profileId,
+                                durationSec: cooldownSeconds,
+                              })}
+                            >
+                              {cooldownScope === 'global' ? 'All rooms' : 'Cooldown'} {cooldownSeconds || 0}s
+                            </button>
+                          )}
+                          {snapshot?.isAdmin && (
+                            <>
+                              <button type="button" className="arcade-chat-kick" onClick={() => manageRoom('kick', { targetProfileId: member.profileId })}>
+                                Kick
+                              </button>
+                              <button type="button" className="arcade-chat-kick" onClick={() => banMember(member, 'room')}>
+                                Ban room
+                              </button>
+                              <button type="button" className="arcade-chat-kick" onClick={() => manageRoom(
+                                (snapshot.mutedMembers || []).some((entry) => entry.profileId === member.profileId) ? 'unmute' : 'mute',
+                                { targetProfileId: member.profileId },
+                              )}>
+                                {(snapshot.mutedMembers || []).some((entry) => entry.profileId === member.profileId) ? 'Unmute' : 'Mute'}
+                              </button>
+                              <button type="button" className="arcade-chat-kick" onClick={() => banMember(member, 'global')}>
+                                Ban all chat
+                              </button>
+                              <button type="button" className="arcade-chat-kick" onClick={() => ghostBanMember(member)}>
+                                Ghost-ban all chat
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
+              {canManageRoom && !!snapshot?.cooldownMembers?.length && (
+                <div className="arcade-chat-moderation-list">
+                  <h4>Active cooldowns</h4>
+                  {snapshot.cooldownMembers.map((entry) => (
+                    <div key={entry.profileId}>
+                      <span>{entry.username} ({entry.kind})</span>
+                      <button
+                        type="button"
+                        className="arcade-chat-moderation-button"
+                        onClick={() => manageRoom('clear-cooldown', { targetProfileId: entry.profileId })}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {snapshot?.isAdmin && !!snapshot?.globalCooldownMembers?.length && (
+                <div className="arcade-chat-moderation-list">
+                  <h4>Chat-wide cooldowns</h4>
+                  {snapshot.globalCooldownMembers.map((entry) => (
+                    <div key={entry.profileId}>
+                      <span>{entry.username} · {Math.max(1, Math.ceil((entry.until - nowMs) / 1000))}s</span>
+                      <button
+                        type="button"
+                        className="arcade-chat-moderation-button"
+                        onClick={() => manageRoom('clear-global-cooldown', { targetProfileId: entry.profileId })}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
               {snapshot?.isAdmin && (
                 <>
                   {!!snapshot.bannedMembers?.length && (
@@ -430,7 +493,7 @@ export default function ArcadeChat() {
                 <button type="button" className="arcade-chat-kick" onClick={closeRoom}>Close room</button>
               </div>
               <p className="arcade-note">
-                Hosts can manage their room but cannot moderate members or administer other rooms. Room bans and mutes remain until an admin changes them.
+                Hosts can manage room settings and apply temporary chat cooldowns. Chat admins can also kick, mute, or ban members.
               </p>
             </section>
           )}
@@ -441,12 +504,23 @@ export default function ArcadeChat() {
                 Reconnect
               </button>
             )}
-            <button type="button" className="arcade-quiet-button" onClick={leaveRoom}>Leave room</button>
+            <button
+              type="button"
+              className="arcade-quiet-button"
+              disabled={!connected}
+              onClick={() => sendMessage('/calladmin Moderation requested in chat')}
+            >
+              Call admin (/calladmin)
+            </button>
+            <button type="button" className="arcade-quiet-button" onClick={() => { setCopyMessage(''); leaveRoom(); }}>
+              Leave room
+            </button>
           </div>
         </>
       )}
       {!room && error && <p className="arcade-error" role="alert">{error}</p>}
-      <p className="arcade-note">The room retains its latest 100 messages. Concurrent connections are subject to Cloudflare platform limits.</p>
+      <ArcadeRules />
+      <p className="arcade-note">The room retains its latest 100 messages. Spam (&gt;3 messages in 2s) triggers escalating cooldowns (5s → 30s → 2m+).</p>
     </section>
   );
 }

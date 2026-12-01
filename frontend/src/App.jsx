@@ -22,6 +22,7 @@ function AppShell({ darkMode, toggleMode }) {
     announcementEnabled: false,
     announcementMessage: '',
     hideNavigationEnabled: false,
+    arcadeLinkEnabled: false,
   });
 
   useEffect(() => {
@@ -44,6 +45,7 @@ function AppShell({ darkMode, toggleMode }) {
             announcementEnabled: data.announcementEnabled ?? data.announcement_enabled ?? false,
             announcementMessage: data.announcementMessage ?? data.announcement_message ?? '',
             hideNavigationEnabled: data.hideNavigationEnabled ?? data.hide_navigation_enabled ?? false,
+            arcadeLinkEnabled: data.arcadeLinkEnabled ?? data.arcade_link_enabled ?? false,
           };
 
           setSiteStatus((prev) => ({ ...prev, ...normalized, loaded: true }));
@@ -98,7 +100,7 @@ function AppShell({ darkMode, toggleMode }) {
       {navVisible && <Navigation topOffset={showAnnouncement ? 44 : 0} darkMode={darkMode} />}
       <ThemeToggle darkMode={darkMode} toggleMode={toggleMode} topOffset={themeTopOffset} />
       <Routes>
-        <Route path="/" element={<Home />} />
+        <Route path="/" element={<Home arcadeLinkEnabled={siteStatus.arcadeLinkEnabled} />} />
         <Route path="/climbing" element={<Climbing />} />
         <Route path="/admin" element={<Admin />} />
         <Route path="/coding" element={<Coding darkMode={darkMode} />} />

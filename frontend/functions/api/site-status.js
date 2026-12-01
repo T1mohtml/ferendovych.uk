@@ -25,7 +25,8 @@ export const onRequestGet = async ({ env }) => {
         'under_construction_message',
         'announcement_enabled',
         'announcement_message',
-        'hide_navigation_enabled'
+        'hide_navigation_enabled',
+        'arcade_link_enabled'
       )`
     ).run();
 
@@ -48,6 +49,7 @@ export const onRequestGet = async ({ env }) => {
       announcementEnabled: map.get('announcement_enabled') === '1',
       announcementMessage: map.get('announcement_message') || '',
       hideNavigationEnabled: map.get('hide_navigation_enabled') === '1',
+      arcadeLinkEnabled: map.get('arcade_link_enabled') === '1',
     }), {
       status: 200,
       headers: {

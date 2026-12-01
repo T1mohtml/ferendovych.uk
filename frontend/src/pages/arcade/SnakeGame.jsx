@@ -83,6 +83,7 @@ export default function SnakeGame() {
     if (!game.running) return undefined;
 
     const onKeyDown = (event) => {
+      if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
       const direction = DIRECTIONS[event.key] || DIRECTIONS[event.key.toLowerCase()];
       if (!direction) return;
       event.preventDefault();

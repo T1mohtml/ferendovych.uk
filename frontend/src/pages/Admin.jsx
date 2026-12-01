@@ -1,15 +1,21 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { buildPhotoPayload } from '../utils/photography';
+import { DEFAULT_ARCADE_CATALOG, normalizeArcadeCatalog } from './arcade/catalog.js';
+import ArcadeProfilePanel from './arcade/ArcadeProfile.jsx';
+import { ArcadeProfileProvider, useArcadeProfile } from './arcade/ArcadeProfileContext.js';
 
-export default function Admin() {
+function AdminContent() {
+  const { user, loading: profileLoading, logout } = useArcadeProfile();
   const [password, setPassword] = useState('');
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [authMethod, setAuthMethod] = useState('');
   const [namesList, setNamesList] = useState([]);
   const [bannedIps, setBannedIps] = useState([]);
   const [bannedAsns, setBannedAsns] = useState([]);
   const [status, setStatus] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [profileAdminError, setProfileAdminError] = useState('');
   const [isChecking, setIsChecking] = useState(false);
   const [banReason, setBanReason] = useState('Spam / bad language');
   const [banDurationValue, setBanDurationValue] = useState('7');
@@ -33,6 +39,12 @@ export default function Admin() {
   const [announcementEnabled, setAnnouncementEnabled] = useState(false);
   const [announcementMessage, setAnnouncementMessage] = useState('');
   const [hideNavigationEnabled, setHideNavigationEnabled] = useState(false);
+  const [arcadeLinkEnabled, setArcadeLinkEnabled] = useState(false);
+  const [arcadeDemoPin, setArcadeDemoPin] = useState('5643');
+  const [arcadeCatalog, setArcadeCatalog] = useState(DEFAULT_ARCADE_CATALOG);
+  const [arcadeAdminStatus, setArcadeAdminStatus] = useState(null);
+  const [arcadeAdminInvite, setArcadeAdminInvite] = useState(null);
+  const [arcadeAdminBusy, setArcadeAdminBusy] = useState(false);
   const [diagnostics, setDiagnostics] = useState(null);
   const [operationsData, setOperationsData] = useState(null);
   const [photoTitle, setPhotoTitle] = useState('');
@@ -40,6 +52,7 @@ export default function Admin() {
   const [photoFile, setPhotoFile] = useState(null);
   const [photoPreview, setPhotoPreview] = useState('');
   const [photoUploading, setPhotoUploading] = useState(false);
+  const refreshAllRef = useRef(null);
 
   useEffect(() => {
     const storedKey = sessionStorage.getItem('adminKey');
@@ -47,9 +60,50 @@ export default function Admin() {
     if (storedKey || storedToken) {
       setPassword(storedKey);
       setIsAuthenticated(true);
-      refreshAll(storedKey);
+      setAuthMethod('password');
+      refreshAllRef.current?.(storedKey);
     }
   }, []);
+
+  const profileId = user?.id;
+  useEffect(() => {
+    if (profileLoading || sessionStorage.getItem('adminKey') || sessionStorage.getItem('adminToken')) return undefined;
+    if (!profileId) {
+      setIsAuthenticated(false);
+      setAuthMethod('');
+      setProfileAdminError('');
+      return undefined;
+    }
+
+    let active = true;
+    setIsChecking(true);
+    fetch('/api/admin-settings')
+      .then(async (response) => {
+        if (!active) return;
+        if (response.ok) {
+          setProfileAdminError('');
+          setIsAuthenticated(true);
+          setAuthMethod('arcade-profile');
+          await refreshAllRef.current?.('');
+        } else {
+          setIsAuthenticated(false);
+          setAuthMethod('');
+          setProfileAdminError('This Arcade profile is not a designated site administrator.');
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setIsAuthenticated(false);
+          setAuthMethod('');
+          setProfileAdminError('Could not verify Arcade administrator access.');
+        }
+      })
+      .finally(() => {
+        if (active) setIsChecking(false);
+      });
+
+    return () => { active = false; };
+  }, [profileId, profileLoading]);
 
   const getAuthHeaders = (adminKey = password, extraHeaders = {}) => {
     const token = sessionStorage.getItem('adminToken');
@@ -76,10 +130,13 @@ export default function Admin() {
       fetchBannedIps(adminKey),
       fetchBannedAsns(adminKey),
       fetchAdminSettings(adminKey),
+      fetchArcadeCatalog(adminKey),
+      fetchArcadeAdminStatus(adminKey),
       fetchDiagnostics(adminKey),
       fetchOperations(adminKey),
     ]);
   };
+  refreshAllRef.current = refreshAll;
 
   const fetchNames = async (adminKey = password) => {
     try {
@@ -143,9 +200,39 @@ export default function Admin() {
         setAnnouncementEnabled(Boolean(data.announcement_enabled));
         setAnnouncementMessage(data.announcement_message || '');
         setHideNavigationEnabled(Boolean(data.hide_navigation_enabled));
+        setArcadeLinkEnabled(Boolean(data.arcade_link_enabled));
+        setArcadeDemoPin(data.arcade_demo_pin || '5643');
       }
     } catch (error) {
       console.error('Failed to fetch admin settings:', error);
+    }
+  };
+
+  const fetchArcadeCatalog = async (adminKey = password) => {
+    try {
+      const response = await fetch('/api/arcade-catalog', {
+        headers: getAuthHeaders(adminKey),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not load the Arcade catalog.');
+      setArcadeCatalog(normalizeArcadeCatalog(data.catalog));
+    } catch (error) {
+      console.error('Failed to fetch Arcade catalog:', error);
+      setStatus(error.message || 'Could not load the Arcade catalog.');
+    }
+  };
+
+  const fetchArcadeAdminStatus = async (adminKey = password) => {
+    try {
+      const response = await fetch('/api/arcade-chat-admin', {
+        headers: getAuthHeaders(adminKey),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not load Arcade administrator access.');
+      setArcadeAdminStatus(data);
+    } catch (error) {
+      console.error('Failed to fetch Arcade administrator access:', error);
+      setArcadeAdminStatus(null);
     }
   };
 
@@ -196,6 +283,7 @@ export default function Admin() {
           sessionStorage.setItem('adminToken', data.token);
         }
         setIsAuthenticated(true);
+        setAuthMethod('password');
         refreshAll(password);
       } else {
         setLoginError('Wrong password');
@@ -209,10 +297,14 @@ export default function Admin() {
   };
 
   const handleLogout = () => {
+    if (authMethod === 'arcade-profile') {
+      logout().catch((error) => setStatus(error.message));
+    }
     sessionStorage.removeItem('adminKey');
     sessionStorage.removeItem('adminToken');
     setPassword('');
     setIsAuthenticated(false);
+    setAuthMethod('');
     setLoginError('');
     setBannedIps([]);
     setBannedAsns([]);
@@ -524,6 +616,8 @@ export default function Admin() {
           announcementEnabled,
           announcementMessage,
           hideNavigationEnabled,
+          arcadeLinkEnabled,
+          arcadeDemoPin,
         })
       });
 
@@ -541,6 +635,8 @@ export default function Admin() {
         setAnnouncementEnabled(Boolean(data.announcement_enabled));
         setAnnouncementMessage(data.announcement_message || '');
         setHideNavigationEnabled(Boolean(data.hide_navigation_enabled));
+        setArcadeLinkEnabled(Boolean(data.arcade_link_enabled));
+        setArcadeDemoPin(data.arcade_demo_pin || '5643');
         setStatus('Website settings saved.');
         setTimeout(() => setStatus(''), 3000);
       } else {
@@ -549,6 +645,91 @@ export default function Admin() {
     } catch (error) {
       setStatus('Network error saving website settings');
     }
+  };
+
+  const handleSaveArcadeCatalog = async () => {
+    try {
+      const response = await fetch('/api/arcade-catalog', {
+        method: 'POST',
+        headers: getAuthHeaders(password, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ catalog: arcadeCatalog }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not save the Arcade catalog.');
+      setArcadeCatalog(normalizeArcadeCatalog(data.catalog));
+      setStatus('Arcade catalog saved.');
+    } catch (error) {
+      setStatus(error.message || 'Could not save the Arcade catalog.');
+    }
+  };
+
+  const updateArcadeGame = (gameId, changes) => {
+    setArcadeCatalog((current) => current.map((game) => (
+      game.id === gameId ? { ...game, ...changes } : game
+    )));
+  };
+
+  const moveArcadeGame = (gameId, direction) => {
+    setArcadeCatalog((current) => {
+      const from = current.findIndex((game) => game.id === gameId);
+      const to = from + direction;
+      if (from < 0 || to < 0 || to >= current.length) return current;
+      const next = [...current];
+      [next[from], next[to]] = [next[to], next[from]];
+      return next;
+    });
+  };
+
+  const addArcadeGame = () => {
+    if (arcadeCatalog.filter((game) => game.custom).length >= 12) {
+      setStatus('The Arcade catalog supports up to 12 custom embedded games.');
+      return;
+    }
+    setArcadeCatalog((current) => [...current, {
+      id: `custom-${crypto.randomUUID()}`,
+      title: 'New external game',
+      description: 'An external game added by an Arcade administrator.',
+      icon: '🎮',
+      type: 'embed',
+      source: '',
+      enabled: false,
+      custom: true,
+    }]);
+  };
+
+  const removeArcadeGame = (gameId) => {
+    setArcadeCatalog((current) => current.filter((game) => game.id !== gameId));
+  };
+
+  const submitArcadeAdminAction = async (action, details = {}) => {
+    setArcadeAdminBusy(true);
+    setStatus('');
+    try {
+      const response = await fetch('/api/arcade-chat-admin', {
+        method: 'POST',
+        headers: getAuthHeaders(password, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ action, ...details }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not update Arcade administrator access.');
+      if (action.endsWith('invite')) setArcadeAdminInvite(data);
+      await fetchArcadeAdminStatus(password);
+      setStatus(action.endsWith('invite') ? 'Arcade administrator invitation created.' : 'Arcade administrator access updated.');
+    } catch (error) {
+      setStatus(error.message || 'Could not update Arcade administrator access.');
+    } finally {
+      setArcadeAdminBusy(false);
+    }
+  };
+
+  const inviteArcadeAdmin = () => {
+    const action = authMethod === 'password' ? 'site-invite' : 'invite';
+    return submitArcadeAdminAction(action);
+  };
+
+  const revokeArcadeAdmin = (targetProfileId) => {
+    const action = authMethod === 'password' ? 'site-revoke' : 'revoke';
+    return submitArcadeAdminAction(action, { targetProfileId });
   };
 
   const handleEmergencyLockdown = async () => {
@@ -661,6 +842,16 @@ export default function Admin() {
             </button>
             {loginError && <p style={{ color: '#ff4b4b', margin: 0 }}>{loginError}</p>}
           </form>
+          <div style={{ marginTop: '1.25rem' }}>
+            <h3 style={styles.sectionHeading}>Arcade administrator sign-in</h3>
+            <p style={{ color: '#aaa', lineHeight: 1.5 }}>
+              Designated chat admins can use their Arcade profile here. Sign in with the profile that was granted admin access.
+            </p>
+            {profileLoading || isChecking
+              ? <p style={{ color: '#aaa' }}>Checking access…</p>
+              : <ArcadeProfilePanel />}
+            {profileAdminError && <p style={{ color: '#ff4b4b' }} role="alert">{profileAdminError}</p>}
+          </div>
         </motion.div>
       </div>
     );
@@ -677,6 +868,7 @@ export default function Admin() {
           <h2 style={styles.heading}>Admin Panel 🛡️</h2>
           <button onClick={handleLogout} style={styles.logoutBtn}>Logout</button>
         </div>
+        {authMethod === 'arcade-profile' && <ArcadeProfilePanel />}
 
         {status && <p style={styles.status}>{status}</p>}
 
@@ -685,6 +877,7 @@ export default function Admin() {
           <button onClick={() => setActiveTab('names')} style={activeTab === 'names' ? styles.activeTabBtn : styles.tabBtn}>Names</button>
           <button onClick={() => setActiveTab('bans')} style={activeTab === 'bans' ? styles.activeTabBtn : styles.tabBtn}>Bans</button>
           <button onClick={() => setActiveTab('website')} style={activeTab === 'website' ? styles.activeTabBtn : styles.tabBtn}>Website</button>
+          <button onClick={() => setActiveTab('arcade')} style={activeTab === 'arcade' ? styles.activeTabBtn : styles.tabBtn}>Arcade control</button>
           <button onClick={() => refreshAll(password)} style={styles.secondaryBtn}>Refresh</button>
         </div>
 
@@ -1116,6 +1309,34 @@ export default function Admin() {
               Hide top navigation globally
             </label>
 
+            <label style={styles.checkboxRow}>
+              <input
+                type="checkbox"
+                checked={arcadeLinkEnabled}
+                onChange={(e) => setArcadeLinkEnabled(e.target.checked)}
+              />
+              Show an Arcade link on the homepage
+            </label>
+
+            <div style={styles.controlRow}>
+              <label htmlFor="arcade-demo-pin" style={{ color: '#bbb', alignSelf: 'center' }}>
+                Arcade demo PIN
+              </label>
+              <input
+                id="arcade-demo-pin"
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]{4}"
+                maxLength={4}
+                value={arcadeDemoPin}
+                onChange={(e) => setArcadeDemoPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                style={{ ...styles.configInput, maxWidth: '180px' }}
+              />
+            </div>
+            <p style={{ color: '#aaa', marginTop: 0 }}>
+              This is a light gate for the Arcade demo, not protection for private content.
+            </p>
+
             <button onClick={handleSaveWebsiteSettings} style={styles.button}>Save Website Settings</button>
             <button onClick={handleEmergencyLockdown} style={{ ...styles.button, marginTop: '0.6rem', background: '#cf3e3e' }}>Emergency Lockdown</button>
 
@@ -1241,6 +1462,156 @@ export default function Admin() {
                 <p style={{ color: '#aaa', marginTop: '0.6rem' }}>No operations loaded yet.</p>
               )}
             </div>
+          </div>
+        )}
+
+        {activeTab === 'arcade' && (
+          <div style={styles.sectionCard}>
+            <h3 style={styles.sectionHeading}>Arcade Control Center</h3>
+            <p style={{ color: '#aaa', lineHeight: 1.5 }}>
+              Every site admin and designated Arcade admin can change the catalog, add HTTPS game embeds, and manage Arcade settings and moderation.
+              PIN and homepage controls are in Website; room and chat administration is also available at <a href="/arcade/admin" style={{ color: '#bef264' }}>/arcade/admin</a>.
+            </p>
+            <section style={styles.configCard} aria-label="Arcade administrator access">
+              <h4 style={styles.sectionHeading}>Administrator access</h4>
+              <p style={{ color: '#aaa' }}>
+                Site admins and every Arcade admin can issue invitations or remove another admin. At least one admin must remain; the current limit is {arcadeAdminStatus?.maxAdmins || 2}.
+              </p>
+              {arcadeAdminStatus?.admins?.length ? (
+                <ul style={styles.list}>
+                  {arcadeAdminStatus.admins.map((admin) => (
+                    <li key={admin.profileId} style={styles.listItem}>
+                      <div>
+                        <strong>{admin.username}</strong>
+                        <span style={{ display: 'block', color: '#aaa', marginTop: '0.25rem' }}>
+                          {admin.role} · {admin.profileId}
+                        </span>
+                      </div>
+                      {(authMethod === 'password' || admin.profileId !== user?.id) && (
+                        <button
+                          type="button"
+                          style={styles.deleteBtn}
+                          onClick={() => revokeArcadeAdmin(admin.profileId)}
+                          disabled={arcadeAdminBusy || arcadeAdminStatus.admins.length <= 1}
+                        >
+                          Remove admin
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p style={{ color: '#aaa' }}>No Arcade administrators are configured yet.</p>
+              )}
+              {(arcadeAdminStatus?.admins?.length || 0) < (arcadeAdminStatus?.maxAdmins || 2) && (
+                <button
+                  type="button"
+                  style={styles.secondaryBtn}
+                  onClick={inviteArcadeAdmin}
+                  disabled={arcadeAdminBusy}
+                >
+                  {arcadeAdminBusy ? 'Working…' : 'Create one-use admin invite'}
+                </button>
+              )}
+              {arcadeAdminInvite && (
+                <p style={{ color: '#bef264', overflowWrap: 'anywhere' }}>
+                  Share this one-use code before it expires: <strong>{arcadeAdminInvite.code}</strong>
+                </p>
+              )}
+            </section>
+            {arcadeCatalog.map((game, index) => (
+              <div key={game.id} style={{ ...styles.configCard, marginBottom: '0.8rem' }}>
+                <div style={styles.controlRow}>
+                  <label style={styles.checkboxRow}>
+                    <input
+                      type="checkbox"
+                      checked={game.enabled}
+                      onChange={(event) => updateArcadeGame(game.id, { enabled: event.target.checked })}
+                    />
+                    Show this game
+                  </label>
+                  <div style={styles.controlRow}>
+                    <button
+                      type="button"
+                      style={styles.secondaryBtn}
+                      disabled={index === 0}
+                      onClick={() => moveArcadeGame(game.id, -1)}
+                    >
+                      Move up
+                    </button>
+                    <button
+                      type="button"
+                      style={styles.secondaryBtn}
+                      disabled={index === arcadeCatalog.length - 1}
+                      onClick={() => moveArcadeGame(game.id, 1)}
+                    >
+                      Move down
+                    </button>
+                    {game.custom && (
+                      <button type="button" style={styles.deleteBtn} onClick={() => removeArcadeGame(game.id)}>
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div style={styles.controlRow}>
+                  <input
+                    type="text"
+                    aria-label={`${game.title} title`}
+                    value={game.title}
+                    maxLength={60}
+                    onChange={(event) => updateArcadeGame(game.id, { title: event.target.value })}
+                    placeholder="Game title"
+                    style={styles.configInput}
+                  />
+                  <input
+                    type="text"
+                    aria-label={`${game.title} icon`}
+                    value={game.icon}
+                    maxLength={12}
+                    onChange={(event) => updateArcadeGame(game.id, { icon: event.target.value })}
+                    placeholder="Icon"
+                    style={{ ...styles.configInput, maxWidth: '100px' }}
+                  />
+                </div>
+                <textarea
+                  aria-label={`${game.title} description`}
+                  value={game.description}
+                  maxLength={240}
+                  onChange={(event) => updateArcadeGame(game.id, { description: event.target.value })}
+                  placeholder="Game description"
+                  style={styles.textArea}
+                />
+                {game.type === 'embed' && (
+                  <input
+                    type="url"
+                    aria-label={`${game.title} HTTPS game URL`}
+                    value={game.source || ''}
+                    onChange={(event) => updateArcadeGame(game.id, { source: event.target.value })}
+                    placeholder="https://game-provider.example/game"
+                    style={styles.configInput}
+                  />
+                )}
+              </div>
+            ))}
+            <div style={styles.controlRow}>
+              <button type="button" style={styles.secondaryBtn} onClick={addArcadeGame}>
+                Add external game
+              </button>
+              <button
+                type="button"
+                style={styles.secondaryBtn}
+                onClick={() => setArcadeCatalog(DEFAULT_ARCADE_CATALOG)}
+              >
+                Restore default catalog
+              </button>
+              <button type="button" style={styles.button} onClick={handleSaveArcadeCatalog}>
+                Save Arcade catalog
+              </button>
+            </div>
+            <p style={{ color: '#aaa' }}>
+              Custom embeds require HTTPS, are sandboxed, and can be removed or disabled here. Up to 12 custom games are supported.
+            </p>
           </div>
         )}
       </motion.div>
@@ -1538,3 +1909,11 @@ const styles = {
     fontSize: '0.88rem',
   }
 };
+
+export default function Admin() {
+  return (
+    <ArcadeProfileProvider>
+      <AdminContent />
+    </ArcadeProfileProvider>
+  );
+}
