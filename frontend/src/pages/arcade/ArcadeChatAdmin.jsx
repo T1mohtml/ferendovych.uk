@@ -126,7 +126,7 @@ function ArcadeChatAdminContent() {
     const disabled = !arcadePinDisabled;
     if (
       disabled
-      && !window.confirm('Disable the Arcade PIN for everyone? Anyone who knows the Arcade URL will be able to open the dashboard.')
+      && !window.confirm('Disable the PIN gate for the Arcade games for everyone? Visitors with the Arcade URL will be able to open the games. This does not grant admin access.')
     ) {
       return;
     }
@@ -145,8 +145,8 @@ function ArcadeChatAdminContent() {
       setArcadePinDisabled(result.disabled === true);
       setArcadePinStatusError('');
       setMessage(result.disabled
-        ? 'The Arcade PIN is disabled for all visitors.'
-        : 'The Arcade PIN is required again for all visitors.');
+        ? 'The Arcade PIN is disabled for all game visitors.'
+        : 'The Arcade PIN is required again to open the games.');
     } catch (requestError) {
       setError(getErrorMessage(requestError));
     } finally {
@@ -178,7 +178,7 @@ function ArcadeChatAdminContent() {
             <section className="arcade-emergency-panel" aria-label="Emergency Arcade PIN control">
               <h2>Emergency Arcade access</h2>
               <p>
-                Disable the PIN gate for every visitor if PIN verification is unavailable. This switch is stored separately from the site database, so it can still work during a D1 outage.
+                Disable the PIN gate for Arcade games if verification is unavailable. This does not grant access to /arcade/admin or site-admin controls. The switch is stored separately from the site database, so it can still work during a D1 outage.
               </p>
               {arcadePinDisabled === null ? (
                 <div>
@@ -200,8 +200,8 @@ function ArcadeChatAdminContent() {
                 <div className="arcade-emergency-controls">
                   <p role="status">
                     {arcadePinDisabled
-                      ? 'PIN disabled — the dashboard is open to all visitors.'
-                      : 'PIN required — visitors must enter the configured code.'}
+                      ? 'PIN disabled — Arcade games are open to all visitors.'
+                      : 'PIN required — visitors must enter the configured code to play.'}
                   </p>
                   <button
                     type="button"
@@ -214,7 +214,7 @@ function ArcadeChatAdminContent() {
                       ? 'Updating…'
                       : arcadePinDisabled
                         ? 'Re-enable PIN'
-                        : 'Disable PIN for everyone'}
+                        : 'Disable game PIN for everyone'}
                   </button>
                 </div>
               )}
