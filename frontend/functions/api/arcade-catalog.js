@@ -3,6 +3,7 @@ import {
   DEFAULT_ARCADE_CATALOG,
   MAX_CUSTOM_ARCADE_GAMES,
 } from '../../src/pages/arcade/catalog.js';
+import { getArcadeDirectory } from './_arcade-chat-profile.js';
 
 const response = (body, status = 200) => Response.json(body, {
   status,
@@ -18,6 +19,68 @@ const ensureSettingsTable = async (env) => {
     )`
   ).run();
 };
+
+const readD1Catalog = async (env) => {
+  await ensureSettingsTable(env);
+  const setting = await env.DB.prepare(
+    "SELECT value FROM site_settings WHERE key = 'arcade_catalog'"
+  ).first();
+  return setting?.value ? JSON.parse(setting.value) : null;
+};
+
+const writeD1Catalog = async (env, catalog) => {
+  await ensureSettingsTable(env);
+  await env.DB.prepare(
+    `INSERT INTO site_settings (key, value, updated_at)
+     VALUES ('arcade_catalog', ?, CURRENT_TIMESTAMP)
+     ON CONFLICT(key) DO UPDATE SET
+       value = excluded.value,
+       updated_at = CURRENT_TIMESTAMP`
+  ).bind(JSON.stringify(catalog)).run();
+};
+
+const readDirectoryCatalog = async (directory) => {
+  const response = await directory.fetch(new Request('https://directory/arcade/catalog'));
+  if (!response.ok) throw new Error('Could not read the Durable Object Arcade catalog.');
+  return response.json();
+};
+
+const writeDirectoryCatalog = async (directory, catalog, d1Migrated) => {
+  const response = await directory.fetch(new Request('https://directory/arcade/catalog', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ catalog: catalog || [], d1Migrated }),
+  }));
+  if (!response.ok) throw new Error('Could not save the Durable Object Arcade catalog.');
+  return response.json();
+};
+
+const mergeCatalogs = (legacyCatalog, durableCatalog) => {
+  if (!Array.isArray(legacyCatalog)) {
+    return Array.isArray(durableCatalog) ? durableCatalog : null;
+  }
+  if (!Array.isArray(durableCatalog)) return legacyCatalog;
+
+  const merged = [...legacyCatalog];
+  const indexes = new Map(merged.map((game, index) => [game.id, index]));
+  for (const game of durableCatalog) {
+    const existingIndex = indexes.get(game.id);
+    if (existingIndex === undefined) {
+      indexes.set(game.id, merged.length);
+      merged.push(game);
+    } else if (game.custom) {
+      merged[existingIndex] = game;
+    }
+  }
+  return merged;
+};
+
+const needsCustomGameCleanup = (catalog) => (
+  Array.isArray(catalog)
+  && catalog.filter((game) => game.custom).length > MAX_CUSTOM_ARCADE_GAMES
+);
+
+const migrationWarning = 'Arcade is using Durable Object storage. Existing D1 catalog data could not be imported yet and will be retried on a later load.';
 
 const isValidHttpsUrl = (value) => {
   if (typeof value !== 'string' || value.length > 500) return false;
@@ -109,12 +172,33 @@ const validateCatalog = (catalog) => {
 
 export async function onRequestGet({ env }) {
   try {
-    await ensureSettingsTable(env);
-    const setting = await env.DB.prepare(
-      "SELECT value FROM site_settings WHERE key = 'arcade_catalog'"
-    ).first();
-    const catalog = setting?.value ? JSON.parse(setting.value) : null;
-    return response({ catalog });
+    const directory = getArcadeDirectory(env);
+    if (!directory) return response({ catalog: await readD1Catalog(env) });
+
+    const state = await readDirectoryCatalog(directory);
+    if (state.d1Migrated) {
+      return response({
+        catalog: state.catalog,
+        needsCleanup: needsCustomGameCleanup(state.catalog),
+      });
+    }
+
+    let legacyCatalog;
+    try {
+      legacyCatalog = await readD1Catalog(env);
+    } catch (error) {
+      console.warn('Arcade catalog D1 import is deferred:', error);
+      return response({
+        catalog: state.catalog,
+        degraded: true,
+        warning: migrationWarning,
+        needsCleanup: needsCustomGameCleanup(state.catalog),
+      });
+    }
+
+    const catalog = mergeCatalogs(legacyCatalog, state.catalog);
+    await writeDirectoryCatalog(directory, catalog, true);
+    return response({ catalog, needsCleanup: needsCustomGameCleanup(catalog) });
   } catch (error) {
     console.error('Could not load the Arcade catalog:', error);
     return response({ error: 'Could not load the Arcade catalog.' }, 500);
@@ -136,16 +220,43 @@ export async function onRequestPost({ request, env }) {
     const validated = validateCatalog(body?.catalog);
     if (validated.error) return response({ error: validated.error }, 400);
 
-    await ensureSettingsTable(env);
-    await env.DB.prepare(
-      `INSERT INTO site_settings (key, value, updated_at)
-       VALUES ('arcade_catalog', ?, CURRENT_TIMESTAMP)
-       ON CONFLICT(key) DO UPDATE SET
-         value = excluded.value,
-         updated_at = CURRENT_TIMESTAMP`
-    ).bind(JSON.stringify(validated.catalog)).run();
+    const directory = getArcadeDirectory(env);
+    if (!directory) {
+      await writeD1Catalog(env, validated.catalog);
+      return response({ catalog: validated.catalog });
+    }
 
-    return response({ catalog: validated.catalog });
+    const state = await readDirectoryCatalog(directory);
+    let catalog = validated.catalog;
+    let d1Migrated = state.d1Migrated;
+    let degraded = false;
+
+    if (!d1Migrated) {
+      try {
+        catalog = mergeCatalogs(await readD1Catalog(env), catalog);
+        d1Migrated = true;
+      } catch (error) {
+        console.warn('Arcade catalog D1 import is deferred while saving:', error);
+        degraded = true;
+      }
+    }
+
+    if (validateCatalog(catalog).error) {
+      await writeDirectoryCatalog(directory, catalog, d1Migrated);
+      return response({
+        error: `The imported catalog exceeds the ${MAX_CUSTOM_ARCADE_GAMES}-custom-game limit. Remove extra custom games in the admin catalog and save again.`,
+        catalog,
+        needsCleanup: true,
+      }, 409);
+    }
+
+    await writeDirectoryCatalog(directory, catalog, d1Migrated);
+
+    return response({
+      catalog,
+      ...(degraded ? { degraded: true, warning: migrationWarning } : {}),
+      needsCleanup: false,
+    });
   } catch (error) {
     console.error('Could not save the Arcade catalog:', error);
     return response({ error: 'Could not save the Arcade catalog.' }, 500);

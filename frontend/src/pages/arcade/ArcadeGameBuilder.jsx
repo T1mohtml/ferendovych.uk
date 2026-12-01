@@ -14,11 +14,13 @@ export default function ArcadeGameBuilder({ getAuthHeaders = () => ({}), onCatal
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [warning, setWarning] = useState('');
 
   const addGame = async (event) => {
     event.preventDefault();
     setMessage('');
     setError('');
+    setWarning('');
 
     const title = name.trim();
     if (!title || title.length > 60) {
@@ -40,6 +42,10 @@ export default function ArcadeGameBuilder({ getAuthHeaders = () => ({}), onCatal
       const currentResult = await currentResponse.json();
       if (!currentResponse.ok) {
         throw new Error(currentResult.error || 'Could not load the Arcade catalog.');
+      }
+      if (currentResult.degraded) setWarning(currentResult.warning);
+      if (currentResult.needsCleanup) {
+        setWarning('The imported catalog has more custom games than the current limit. Remove extras in the Arcade Control Center before adding more.');
       }
 
       const catalog = normalizeArcadeCatalog(currentResult.catalog);
@@ -67,6 +73,7 @@ export default function ArcadeGameBuilder({ getAuthHeaders = () => ({}), onCatal
       if (!response.ok) throw new Error(result.error || 'Could not add the game.');
 
       onCatalogSaved?.(normalizeArcadeCatalog(result.catalog));
+      if (result.degraded) setWarning(result.warning);
       setName('');
       setColor(DEFAULT_GAME_COLOR);
       setEmbedInput('');
@@ -112,6 +119,7 @@ export default function ArcadeGameBuilder({ getAuthHeaders = () => ({}), onCatal
         </button>
       </form>
       {message && <p className="arcade-note" role="status">{message}</p>}
+      {warning && <p className="arcade-note" role="status">{warning}</p>}
       {error && <p className="arcade-error" role="alert">{error}</p>}
     </section>
   );

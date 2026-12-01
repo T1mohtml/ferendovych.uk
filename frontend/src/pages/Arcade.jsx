@@ -750,7 +750,15 @@ function ArcadeContent() {
       .then(async (response) => {
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Could not load the Arcade catalog.');
-        if (active) setGameCatalog(normalizeArcadeCatalog(result.catalog));
+        if (active) {
+          setGameCatalog(normalizeArcadeCatalog(result.catalog));
+          setCatalogError(
+            result.warning
+            || (result.needsCleanup
+              ? 'The imported Arcade catalog exceeds the custom-game limit and needs admin cleanup.'
+              : '')
+          );
+        }
       })
       .catch((error) => {
         console.error('Could not load the Arcade catalog:', error);

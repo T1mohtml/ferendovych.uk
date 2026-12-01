@@ -152,6 +152,26 @@ describe('ArcadeDirectory', () => {
     expect(invalid.status).toBe(400);
   });
 
+  it('persists Arcade catalog state and migration status', async () => {
+    const directory = createDirectory();
+    const catalog = [{ id: 'custom-game', title: 'Test game' }];
+
+    const initial = await directory.fetch(new Request('https://directory/arcade/catalog'));
+    expect(await initial.json()).toEqual({ catalog: null, d1Migrated: false });
+
+    const saved = await directory.fetch(post('/arcade/catalog', { catalog, d1Migrated: false }));
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toEqual({ catalog, d1Migrated: false });
+
+    const imported = await directory.fetch(post('/arcade/catalog', { catalog, d1Migrated: true }));
+    expect(imported.status).toBe(200);
+    const persisted = await directory.fetch(new Request('https://directory/arcade/catalog'));
+    expect(await persisted.json()).toEqual({ catalog, d1Migrated: true });
+
+    const invalid = await directory.fetch(post('/arcade/catalog', { catalog: 'invalid', d1Migrated: true }));
+    expect(invalid.status).toBe(400);
+  });
+
   it('creates one-use chat admin invites and never exceeds two administrators', async () => {
     const directory = createDirectory();
     const ownerId = crypto.randomUUID();

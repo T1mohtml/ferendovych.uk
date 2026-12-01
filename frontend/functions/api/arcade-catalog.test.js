@@ -31,6 +31,32 @@ function createDb(initialCatalog = null) {
   };
 }
 
+function createDirectory(initialState = { catalog: null, d1Migrated: false }) {
+  let state = initialState;
+  const stub = {
+    async fetch(request) {
+      if (request.method === 'GET') return Response.json(state);
+      state = await request.json();
+      return Response.json(state);
+    },
+  };
+  return {
+    binding: {
+      idFromName: () => 'arcade-directory',
+      get: () => stub,
+    },
+    getState: () => state,
+  };
+}
+
+function createUnavailableDb() {
+  return {
+    prepare() {
+      throw new Error('D1 daily read quota exceeded');
+    },
+  };
+}
+
 function post(catalog, headers = { 'Admin-Key': 'site-admin-password' }) {
   return new Request('https://example.test/api/arcade-catalog', {
     method: 'POST',
@@ -46,6 +72,130 @@ describe('Arcade catalog API', () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ catalog });
+  });
+
+  it('uses the Durable Object catalog when D1 is over quota and retries migration later', async () => {
+    const directory = createDirectory();
+    const response = await onRequestGet({
+      env: { DB: createUnavailableDb(), ARCADE_DIRECTORY: directory.binding },
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      catalog: null,
+      degraded: true,
+      warning: expect.stringContaining('D1 catalog data could not be imported'),
+    });
+    expect(directory.getState()).toEqual({ catalog: null, d1Migrated: false });
+  });
+
+  it('imports legacy D1 games and preserves games saved during a D1 outage', async () => {
+    const legacyGame = {
+      id: 'custom-legacy',
+      title: 'Legacy game',
+      description: 'Previously saved',
+      icon: '🎮',
+      type: 'embed',
+      source: 'https://games.example/legacy',
+      enabled: true,
+      custom: true,
+    };
+    const pendingGame = {
+      ...legacyGame,
+      id: 'custom-pending',
+      title: 'Pending game',
+      source: 'https://games.example/pending',
+    };
+    const pendingCatalog = [...DEFAULT_ARCADE_CATALOG, pendingGame];
+    const directory = createDirectory({ catalog: pendingCatalog, d1Migrated: false });
+    const response = await onRequestGet({
+      env: {
+        DB: createDb([...DEFAULT_ARCADE_CATALOG, legacyGame]),
+        ARCADE_DIRECTORY: directory.binding,
+      },
+    });
+    const result = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(result.catalog.map((game) => game.id)).toContain('custom-legacy');
+    expect(result.catalog.map((game) => game.id)).toContain('custom-pending');
+    expect(directory.getState()).toMatchObject({ d1Migrated: true });
+  });
+
+  it('preserves over-limit legacy and outage games until an admin removes extras', async () => {
+    const makeCustomGame = (id) => ({
+      id,
+      title: id,
+      description: 'Saved custom game',
+      icon: '🎮',
+      type: 'embed',
+      source: `https://games.example/${id}`,
+      enabled: true,
+      custom: true,
+    });
+    const legacyCatalog = [
+      ...DEFAULT_ARCADE_CATALOG,
+      ...Array.from({ length: 12 }, (_, index) => makeCustomGame(`custom-legacy-${index}`)),
+    ];
+    const pendingGame = makeCustomGame('custom-pending');
+    const directory = createDirectory({
+      catalog: [...DEFAULT_ARCADE_CATALOG, pendingGame],
+      d1Migrated: false,
+    });
+    const migration = await onRequestGet({
+      env: { DB: createDb(legacyCatalog), ARCADE_DIRECTORY: directory.binding },
+    });
+    const migrated = await migration.json();
+
+    expect(migration.status).toBe(200);
+    expect(migrated.needsCleanup).toBe(true);
+    expect(migrated.catalog.map((game) => game.id)).toContain('custom-pending');
+    expect(migrated.catalog.filter((game) => game.custom)).toHaveLength(13);
+
+    const cleanupCatalog = migrated.catalog.filter((game) => game.id !== 'custom-legacy-0');
+    const saved = await onRequestPost({
+      request: post(cleanupCatalog),
+      env: {
+        ADMIN_PASSWORD: 'site-admin-password',
+        DB: createUnavailableDb(),
+        ARCADE_DIRECTORY: directory.binding,
+      },
+    });
+
+    expect(saved.status).toBe(200);
+    expect(directory.getState().catalog.filter((game) => game.custom)).toHaveLength(12);
+  });
+
+  it('saves new games to the Durable Object while D1 is unavailable', async () => {
+    const directory = createDirectory();
+    const catalog = [
+      ...DEFAULT_ARCADE_CATALOG,
+      {
+        id: 'custom-outage',
+        title: 'Outage game',
+        description: 'Saved while D1 is unavailable',
+        icon: '🎮',
+        type: 'embed',
+        source: 'https://games.example/outage',
+        enabled: true,
+        custom: true,
+      },
+    ];
+    const response = await onRequestPost({
+      request: post(catalog),
+      env: {
+        ADMIN_PASSWORD: 'site-admin-password',
+        DB: createUnavailableDb(),
+        ARCADE_DIRECTORY: directory.binding,
+      },
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      catalog,
+      degraded: true,
+    });
+    expect(directory.getState()).toEqual({ catalog, d1Migrated: false });
   });
 
   it('lets authorized administrators save reordered and custom HTTPS games', async () => {

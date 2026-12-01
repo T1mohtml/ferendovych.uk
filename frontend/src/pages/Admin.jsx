@@ -221,6 +221,11 @@ function AdminContent() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not load the Arcade catalog.');
       setArcadeCatalog(normalizeArcadeCatalog(data.catalog));
+      if (data.warning) {
+        setStatus(data.warning);
+      } else if (data.needsCleanup) {
+        setStatus('The imported Arcade catalog exceeds the custom-game limit. Remove extra custom games and save the catalog.');
+      }
     } catch (error) {
       console.error('Failed to fetch Arcade catalog:', error);
       setStatus(error.message || 'Could not load the Arcade catalog.');
@@ -662,7 +667,7 @@ function AdminContent() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not save the Arcade catalog.');
       setArcadeCatalog(normalizeArcadeCatalog(data.catalog));
-      setStatus('Arcade catalog saved.');
+      setStatus(data.warning || 'Arcade catalog saved.');
     } catch (error) {
       setStatus(error.message || 'Could not save the Arcade catalog.');
     }

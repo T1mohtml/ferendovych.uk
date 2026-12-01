@@ -241,6 +241,13 @@ export class ArcadeDirectory {
       return jsonResponse({ entries: await this.ctx.storage.get(`leaderboard:${game}`) || [] });
     }
 
+    if (request.method === 'GET' && url.pathname === '/arcade/catalog') {
+      return jsonResponse({
+        catalog: await this.ctx.storage.get('arcade-catalog') || null,
+        d1Migrated: (await this.ctx.storage.get('arcade-catalog-d1-migrated')) === true,
+      });
+    }
+
     if (request.method === 'GET' && url.pathname === '/arcade/pin-bypass') {
       return jsonResponse({
         disabled: (await this.ctx.storage.get('arcade-pin-disabled')) === true,
@@ -254,6 +261,19 @@ export class ArcadeDirectory {
       body = await request.json();
     } catch {
       return jsonResponse({ error: 'Send a valid request.' }, 400);
+    }
+
+    if (url.pathname === '/arcade/catalog') {
+      if (
+        !Array.isArray(body.catalog)
+        || body.catalog.length > 100
+        || typeof body.d1Migrated !== 'boolean'
+      ) {
+        return jsonResponse({ error: 'Send a valid Arcade catalog state.' }, 400);
+      }
+      await this.ctx.storage.put('arcade-catalog', body.catalog);
+      await this.ctx.storage.put('arcade-catalog-d1-migrated', body.d1Migrated);
+      return jsonResponse({ catalog: body.catalog, d1Migrated: body.d1Migrated });
     }
 
     if (url.pathname === '/arcade/pin-bypass') {
