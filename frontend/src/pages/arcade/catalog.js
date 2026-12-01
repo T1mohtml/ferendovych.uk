@@ -22,6 +22,23 @@ export const DEFAULT_ARCADE_CATALOG = [
 
 export const MAX_CUSTOM_ARCADE_GAMES = 12;
 
+export function moveArcadeCatalogGame(catalog, gameId, direction) {
+  const from = catalog.findIndex((game) => game.id === gameId);
+  const to = from + direction;
+  if (
+    ![-1, 1].includes(direction)
+    || from < 0
+    || to < 0
+    || to >= catalog.length
+  ) {
+    return catalog;
+  }
+
+  const next = [...catalog];
+  [next[from], next[to]] = [next[to], next[from]];
+  return next;
+}
+
 export function parseArcadeEmbedInput(value) {
   const input = typeof value === 'string' ? value.trim() : '';
   if (!input) throw new Error('Paste iframe code or enter an HTTPS game URL.');

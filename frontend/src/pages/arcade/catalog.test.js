@@ -1,11 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_ARCADE_CATALOG,
+  moveArcadeCatalogGame,
   normalizeArcadeCatalog,
   parseArcadeEmbedInput,
 } from './catalog.js';
 
 describe('Arcade catalog helpers', () => {
+  it('moves games one position and leaves boundary moves unchanged', () => {
+    const catalog = [{ id: 'first' }, { id: 'second' }, { id: 'third' }];
+
+    expect(moveArcadeCatalogGame(catalog, 'second', -1).map((game) => game.id))
+      .toEqual(['second', 'first', 'third']);
+    expect(moveArcadeCatalogGame(catalog, 'first', -1)).toBe(catalog);
+    expect(moveArcadeCatalogGame(catalog, 'missing', 1)).toBe(catalog);
+    expect(moveArcadeCatalogGame(catalog, 'second', 0)).toBe(catalog);
+  });
+
   it('includes Iron Snout as an enabled embedded game', () => {
     expect(DEFAULT_ARCADE_CATALOG.find((game) => game.id === 'iron-snout')).toMatchObject({
       title: 'Iron Snout',

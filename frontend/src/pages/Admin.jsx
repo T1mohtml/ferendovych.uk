@@ -4,6 +4,7 @@ import { buildPhotoPayload } from '../utils/photography';
 import {
   DEFAULT_ARCADE_CATALOG,
   MAX_CUSTOM_ARCADE_GAMES,
+  moveArcadeCatalogGame,
   normalizeArcadeCatalog,
 } from './arcade/catalog.js';
 import ArcadeProfilePanel from './arcade/ArcadeProfile.jsx';
@@ -680,14 +681,7 @@ function AdminContent() {
   };
 
   const moveArcadeGame = (gameId, direction) => {
-    setArcadeCatalog((current) => {
-      const from = current.findIndex((game) => game.id === gameId);
-      const to = from + direction;
-      if (from < 0 || to < 0 || to >= current.length) return current;
-      const next = [...current];
-      [next[from], next[to]] = [next[to], next[from]];
-      return next;
-    });
+    setArcadeCatalog((current) => moveArcadeCatalogGame(current, gameId, direction));
   };
 
   const addArcadeGame = () => {

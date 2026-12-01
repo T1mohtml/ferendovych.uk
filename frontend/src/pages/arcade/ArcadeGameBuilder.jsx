@@ -7,7 +7,12 @@ import {
 
 const DEFAULT_GAME_COLOR = '#60a5fa';
 
-export default function ArcadeGameBuilder({ getAuthHeaders = () => ({}), onCatalogSaved }) {
+export default function ArcadeGameBuilder({
+  getAuthHeaders = () => ({}),
+  onCatalogSaved,
+  catalog: catalogDraft,
+  disabled = false,
+}) {
   const [name, setName] = useState('');
   const [color, setColor] = useState(DEFAULT_GAME_COLOR);
   const [embedInput, setEmbedInput] = useState('');
@@ -38,17 +43,22 @@ export default function ArcadeGameBuilder({ getAuthHeaders = () => ({}), onCatal
 
     setBusy(true);
     try {
-      const currentResponse = await fetch('/api/arcade-catalog');
-      const currentResult = await currentResponse.json();
-      if (!currentResponse.ok) {
-        throw new Error(currentResult.error || 'Could not load the Arcade catalog.');
-      }
-      if (currentResult.degraded) setWarning(currentResult.warning);
-      if (currentResult.needsCleanup) {
-        setWarning('The imported catalog has more custom games than the current limit. Remove extras in the Arcade Control Center before adding more.');
+      let catalog;
+      if (Array.isArray(catalogDraft)) {
+        catalog = normalizeArcadeCatalog(catalogDraft);
+      } else {
+        const currentResponse = await fetch('/api/arcade-catalog');
+        const currentResult = await currentResponse.json();
+        if (!currentResponse.ok) {
+          throw new Error(currentResult.error || 'Could not load the Arcade catalog.');
+        }
+        if (currentResult.degraded) setWarning(currentResult.warning);
+        if (currentResult.needsCleanup) {
+          setWarning('The imported catalog has more custom games than the current limit. Remove extras in the Arcade Control Center before adding more.');
+        }
+        catalog = normalizeArcadeCatalog(currentResult.catalog);
       }
 
-      const catalog = normalizeArcadeCatalog(currentResult.catalog);
       if (catalog.filter((game) => game.custom).length >= MAX_CUSTOM_ARCADE_GAMES) {
         throw new Error(`The Arcade catalog supports up to ${MAX_CUSTOM_ARCADE_GAMES} custom games.`);
       }
@@ -73,7 +83,7 @@ export default function ArcadeGameBuilder({ getAuthHeaders = () => ({}), onCatal
       if (!response.ok) throw new Error(result.error || 'Could not add the game.');
 
       onCatalogSaved?.(normalizeArcadeCatalog(result.catalog));
-      if (result.degraded) setWarning(result.warning);
+      if (result.degraded && !Array.isArray(catalogDraft)) setWarning(result.warning);
       setName('');
       setColor(DEFAULT_GAME_COLOR);
       setEmbedInput('');
@@ -114,8 +124,8 @@ export default function ArcadeGameBuilder({ getAuthHeaders = () => ({}), onCatal
           rows={4}
           required
         />
-        <button type="submit" className="arcade-button" disabled={busy}>
-          {busy ? 'Adding game…' : 'Add game to Arcade'}
+        <button type="submit" className="arcade-button" disabled={busy || disabled}>
+          {busy ? 'Adding game…' : disabled ? 'Saving catalog…' : 'Add game to Arcade'}
         </button>
       </form>
       {message && <p className="arcade-note" role="status">{message}</p>}

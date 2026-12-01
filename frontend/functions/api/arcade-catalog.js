@@ -61,18 +61,49 @@ const mergeCatalogs = (legacyCatalog, durableCatalog) => {
   }
   if (!Array.isArray(durableCatalog)) return legacyCatalog;
 
-  const merged = [...legacyCatalog];
-  const indexes = new Map(merged.map((game, index) => [game.id, index]));
+  const merged = new Map(legacyCatalog.map((game) => [game.id, game]));
+  const defaults = new Map(DEFAULT_ARCADE_CATALOG.map((game) => [game.id, game]));
   for (const game of durableCatalog) {
-    const existingIndex = indexes.get(game.id);
-    if (existingIndex === undefined) {
-      indexes.set(game.id, merged.length);
-      merged.push(game);
-    } else if (game.custom) {
-      merged[existingIndex] = game;
+    const existing = merged.get(game.id);
+    const defaultGame = defaults.get(game.id);
+    const hasOfflineEdits = defaultGame && (
+      game.title !== defaultGame.title
+      || game.description !== defaultGame.description
+      || game.icon !== defaultGame.icon
+      || game.enabled !== defaultGame.enabled
+      || game.source !== defaultGame.source
+    );
+    if (!existing || game.custom || hasOfflineEdits) {
+      merged.set(game.id, game);
     }
   }
-  return merged;
+
+  let builtInIndex = 0;
+  let customSectionStarted = false;
+  const durableOrderMatchesDefaults = durableCatalog.every((game) => {
+    if (game.custom) {
+      customSectionStarted = true;
+      return true;
+    }
+    if (customSectionStarted || game.id !== DEFAULT_ARCADE_CATALOG[builtInIndex]?.id) return false;
+    builtInIndex += 1;
+    return true;
+  }) && builtInIndex === DEFAULT_ARCADE_CATALOG.length;
+  const orderSource = durableOrderMatchesDefaults
+    ? [...legacyCatalog, ...durableCatalog]
+    : [...durableCatalog, ...legacyCatalog];
+  const ordered = [];
+  const seen = new Set();
+  for (const game of orderSource) {
+    if (merged.has(game.id) && !seen.has(game.id)) {
+      ordered.push(merged.get(game.id));
+      seen.add(game.id);
+    }
+  }
+  for (const [id, game] of merged) {
+    if (!seen.has(id)) ordered.push(game);
+  }
+  return ordered;
 };
 
 const needsCustomGameCleanup = (catalog) => (

@@ -166,6 +166,44 @@ describe('Arcade catalog API', () => {
     expect(directory.getState().catalog.filter((game) => game.custom)).toHaveLength(12);
   });
 
+  it('keeps offline tile edits and order while importing the legacy catalog', async () => {
+    const makeCustomGame = (id) => ({
+      id,
+      title: id,
+      description: 'Saved custom game',
+      icon: '🎮',
+      type: 'embed',
+      source: `https://games.example/${id}`,
+      enabled: true,
+      custom: true,
+    });
+    const legacyCatalog = [
+      ...DEFAULT_ARCADE_CATALOG.map((game) => (
+        game.id === 'tic-tac-toe' ? { ...game, title: 'Legacy title' } : game
+      )),
+      makeCustomGame('custom-legacy'),
+    ];
+    const durableDefaults = DEFAULT_ARCADE_CATALOG.map((game) => (
+      game.id === 'snake' ? { ...game, title: 'Offline title' } : game
+    ));
+    [durableDefaults[0], durableDefaults[1]] = [durableDefaults[1], durableDefaults[0]];
+    const directory = createDirectory({
+      catalog: [...durableDefaults, makeCustomGame('custom-pending')],
+      d1Migrated: false,
+    });
+    const response = await onRequestGet({
+      env: { DB: createDb(legacyCatalog), ARCADE_DIRECTORY: directory.binding },
+    });
+    const result = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(result.catalog.slice(0, 2).map((game) => game.id)).toEqual(['space-tap', 'reaction']);
+    expect(result.catalog.find((game) => game.id === 'snake').title).toBe('Offline title');
+    expect(result.catalog.find((game) => game.id === 'tic-tac-toe').title).toBe('Legacy title');
+    expect(result.catalog.map((game) => game.id)).toContain('custom-legacy');
+    expect(result.catalog.map((game) => game.id)).toContain('custom-pending');
+  });
+
   it('saves new games to the Durable Object while D1 is unavailable', async () => {
     const directory = createDirectory();
     const catalog = [

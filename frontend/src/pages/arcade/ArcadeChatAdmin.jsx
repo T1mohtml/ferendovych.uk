@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import ArcadeProfilePanel from './ArcadeProfile.jsx';
 import { ArcadeProfileProvider, useArcadeProfile } from './ArcadeProfileContext.js';
 import AdminCallAlert from './AdminCallAlert.jsx';
-import ArcadeGameBuilder from './ArcadeGameBuilder.jsx';
+import ArcadeCatalogManager from './ArcadeCatalogManager.jsx';
 
 function getErrorMessage(error) {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
@@ -225,7 +225,7 @@ function ArcadeChatAdminContent() {
               Every admin can issue or revoke admin access, manage rooms, delete messages, kick or mute members, issue chat-wide bans or silent ghost bans, and use the site admin panel.
             </p>
             <Link className="arcade-back-button" to="/admin">Open site admin panel</Link>
-            <ArcadeGameBuilder />
+            <ArcadeCatalogManager />
             <ul className="arcade-chat-admin-list">
               {(status.admins || []).map((admin) => (
                 <li key={admin.profileId}>
