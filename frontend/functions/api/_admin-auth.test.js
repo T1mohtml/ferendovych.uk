@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { requireAdminAuth, requirePrimaryAdminAuth } from './_admin-auth.js';
+import {
+  isAdminAuthorized,
+  requireAdminAuth,
+  requirePrimaryAdminAuth,
+} from './_admin-auth.js';
 
 const profile = { id: '123e4567-e89b-12d3-a456-426614174001', username: 'AdminName' };
 const cookie = 'arcade_session=123e4567-e89b-12d3-a456-426614174000';
@@ -30,6 +34,23 @@ function request(headers = {}) {
 }
 
 describe('admin authorization', () => {
+  it('reports primary and designated Arcade admins as authorized', async () => {
+    const primaryEnvironment = createEnvironment(false);
+    const primaryRequest = request({ 'Admin-Key': 'site-admin-password' });
+    const arcadeEnvironment = createEnvironment(true);
+
+    expect(await isAdminAuthorized(primaryRequest, primaryEnvironment)).toBe(true);
+    expect(await isAdminAuthorized(request(), arcadeEnvironment)).toBe(true);
+  });
+
+  it('treats public requests and regular profiles as unauthorized without failing public reads', async () => {
+    expect(await isAdminAuthorized(
+      new Request('https://example.test/api/get-names'),
+      {},
+    )).toBe(false);
+    expect(await isAdminAuthorized(request(), createEnvironment(false))).toBe(false);
+  });
+
   it('grants designated Arcade admins access to site admin endpoints', async () => {
     const env = createEnvironment(true);
 

@@ -112,3 +112,17 @@ export const requireAdminAuth = async (request, env) => {
   const result = await response.json();
   return result?.isAdmin === true ? null : unauthorizedResponse();
 };
+
+export const isAdminAuthorized = async (request, env) => {
+  if (await isPrimaryAdminAuthorized(request, env)) return true;
+
+  const cookie = request.headers.get('Cookie') || '';
+  if (!cookie.match(/(?:^|;\s*)arcade_session=([0-9a-f-]{36})(?:;|$)/i)) {
+    return false;
+  }
+
+  const unauthorized = await requireAdminAuth(request, env);
+  if (!unauthorized) return true;
+  if (unauthorized.status === 401) return false;
+  throw new Error('Could not verify Arcade administrator access.');
+};
