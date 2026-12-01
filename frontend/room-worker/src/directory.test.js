@@ -135,6 +135,23 @@ describe('ArcadeDirectory', () => {
     });
   });
 
+  it('persists the emergency Arcade PIN bypass setting', async () => {
+    const directory = createDirectory();
+
+    const initial = await directory.fetch(new Request('https://directory/arcade/pin-bypass'));
+    expect(await initial.json()).toEqual({ disabled: false });
+
+    const enabled = await directory.fetch(post('/arcade/pin-bypass', { disabled: true }));
+    expect(enabled.status).toBe(200);
+    expect(await enabled.json()).toEqual({ disabled: true });
+
+    const persisted = await directory.fetch(new Request('https://directory/arcade/pin-bypass'));
+    expect(await persisted.json()).toEqual({ disabled: true });
+
+    const invalid = await directory.fetch(post('/arcade/pin-bypass', { disabled: 'yes' }));
+    expect(invalid.status).toBe(400);
+  });
+
   it('creates one-use chat admin invites and never exceeds two administrators', async () => {
     const directory = createDirectory();
     const ownerId = crypto.randomUUID();

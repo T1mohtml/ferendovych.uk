@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import './Arcade.css';
 import SnakeGame from './arcade/SnakeGame.jsx';
 import TetrisGame from './arcade/TetrisGame.jsx';
@@ -703,12 +703,46 @@ function EmbeddedGame({ game }) {
 function ArcadeContent() {
   const [pin, setPin] = useState('');
   const [unlocked, setUnlocked] = useState(false);
+  const [unlockedByEmergencyBypass, setUnlockedByEmergencyBypass] = useState(false);
   const [pinError, setPinError] = useState('');
   const [checkingPin, setCheckingPin] = useState(false);
+  const [checkingPinMode, setCheckingPinMode] = useState(true);
+  const [pinModeError, setPinModeError] = useState('');
   const [activeGame, setActiveGame] = useState('');
   const [jumpChatCode, setJumpChatCode] = useState('');
   const [gameCatalog, setGameCatalog] = useState(DEFAULT_ARCADE_CATALOG);
   const [catalogError, setCatalogError] = useState('');
+
+  const checkPinMode = useCallback(async (isActive = () => true, showLoading = true) => {
+    if (showLoading) setCheckingPinMode(true);
+    setPinModeError('');
+    try {
+      const response = await fetch('/api/arcade-pin-bypass');
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not check Arcade access.');
+      if (isActive()) {
+        const disabled = result.disabled === true;
+        setUnlocked(disabled);
+        setUnlockedByEmergencyBypass(disabled);
+      }
+    } catch (error) {
+      console.error('Could not check Arcade PIN mode:', error);
+      if (isActive()) setPinModeError('Could not check Arcade access right now. Please try again.');
+    } finally {
+      if (showLoading && isActive()) setCheckingPinMode(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (unlocked && !unlockedByEmergencyBypass) return undefined;
+    let active = true;
+    checkPinMode(() => active, !unlocked);
+    const interval = window.setInterval(() => checkPinMode(() => active, false), 15_000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [checkPinMode, unlocked, unlockedByEmergencyBypass]);
 
   useEffect(() => {
     let active = true;
@@ -739,6 +773,7 @@ function ArcadeContent() {
       const result = await response.json();
       if (response.ok && result.verified) {
         setUnlocked(true);
+        setUnlockedByEmergencyBypass(result.pinDisabled === true);
         setPinError('');
       } else {
         setPin('');
@@ -761,7 +796,19 @@ function ArcadeContent() {
         <p className="arcade-lede">Arcade-made and hosted mini-games. One screen. Absolutely no productivity.</p>
       </header>
 
-      {!unlocked ? (
+      {!unlocked && checkingPinMode ? (
+        <section className="arcade-panel" aria-live="polite">
+          <p className="arcade-note">Checking Arcade access…</p>
+        </section>
+      ) : !unlocked && pinModeError ? (
+        <section className="arcade-panel" aria-labelledby="arcade-access-error-title">
+          <h2 id="arcade-access-error-title">Arcade access is unavailable</h2>
+          <p className="arcade-error" role="alert">{pinModeError}</p>
+          <button type="button" className="arcade-button" onClick={() => checkPinMode()}>
+            Try again
+          </button>
+        </section>
+      ) : !unlocked ? (
         <section className="arcade-panel" aria-labelledby="arcade-pin-title">
           <h2 id="arcade-pin-title">Enter the demo PIN</h2>
           <p>Enter the four-digit code to open the game dashboard.</p>

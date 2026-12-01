@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import ArcadeProfilePanel from './ArcadeProfile.jsx';
 import { ArcadeProfileProvider, useArcadeProfile } from './ArcadeProfileContext.js';
@@ -18,31 +18,48 @@ function ArcadeChatAdminContent() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [arcadePinDisabled, setArcadePinDisabled] = useState(null);
+  const [arcadePinStatusError, setArcadePinStatusError] = useState('');
 
-  const loadStatus = async () => {
+  const loadStatus = useCallback(async (isActive = () => true) => {
     const response = await fetch('/api/arcade-chat-admin');
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Could not load chat admin status.');
+    if (!isActive()) return;
     setStatus(result);
-  };
+    if (!result.isAdmin) {
+      setArcadePinDisabled(null);
+      setArcadePinStatusError('');
+      return;
+    }
+
+    setArcadePinDisabled(null);
+    setArcadePinStatusError('');
+    const bypassResponse = await fetch('/api/arcade-pin-bypass');
+    const bypassResult = await bypassResponse.json();
+    if (!bypassResponse.ok) {
+      if (isActive()) {
+        setArcadePinStatusError(bypassResult.error || 'Could not load the emergency PIN setting.');
+      }
+      return;
+    }
+    if (isActive()) setArcadePinDisabled(bypassResult.disabled === true);
+  }, []);
 
   useEffect(() => {
     if (!user) {
       setStatus(null);
+      setArcadePinDisabled(null);
+      setArcadePinStatusError('');
       return;
     }
     let active = true;
-    fetch('/api/arcade-chat-admin')
-      .then(async (response) => {
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || 'Could not load chat admin status.');
-        if (active) setStatus(result);
-      })
+    loadStatus(() => active)
       .catch((requestError) => {
         if (active) setError(getErrorMessage(requestError));
       });
     return () => { active = false; };
-  }, [user]);
+  }, [user, loadStatus]);
 
   const submitAdminAction = async (action, details = {}, headers = {}) => {
     setBusy(true);
@@ -105,6 +122,38 @@ function ArcadeChatAdminContent() {
     await submitAdminAction('global-ghost-unban', { targetProfileId });
   };
 
+  const toggleArcadePin = async () => {
+    const disabled = !arcadePinDisabled;
+    if (
+      disabled
+      && !window.confirm('Disable the Arcade PIN for everyone? Anyone who knows the Arcade URL will be able to open the dashboard.')
+    ) {
+      return;
+    }
+
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const response = await fetch('/api/arcade-pin-bypass', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ disabled }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not update the emergency PIN setting.');
+      setArcadePinDisabled(result.disabled === true);
+      setArcadePinStatusError('');
+      setMessage(result.disabled
+        ? 'The Arcade PIN is disabled for all visitors.'
+        : 'The Arcade PIN is required again for all visitors.');
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <main className="arcade-page">
       <header className="arcade-header">
@@ -126,6 +175,50 @@ function ArcadeChatAdminContent() {
           <p className="arcade-note">Checking chat admin access…</p>
         ) : status?.isAdmin ? (
           <>
+            <section className="arcade-emergency-panel" aria-label="Emergency Arcade PIN control">
+              <h2>Emergency Arcade access</h2>
+              <p>
+                Disable the PIN gate for every visitor if PIN verification is unavailable. This switch is stored separately from the site database, so it can still work during a D1 outage.
+              </p>
+              {arcadePinDisabled === null ? (
+                <div>
+                  <p className={arcadePinStatusError ? 'arcade-error' : 'arcade-note'} role={arcadePinStatusError ? 'alert' : undefined}>
+                    {arcadePinStatusError || 'Loading emergency access status…'}
+                  </p>
+                  {arcadePinStatusError && (
+                    <button
+                      type="button"
+                      className="arcade-quiet-button"
+                      onClick={() => loadStatus().catch((requestError) => setError(getErrorMessage(requestError)))}
+                      disabled={busy}
+                    >
+                      Retry status
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="arcade-emergency-controls">
+                  <p role="status">
+                    {arcadePinDisabled
+                      ? 'PIN disabled — the dashboard is open to all visitors.'
+                      : 'PIN required — visitors must enter the configured code.'}
+                  </p>
+                  <button
+                    type="button"
+                    className={arcadePinDisabled ? 'arcade-quiet-button' : 'arcade-button'}
+                    onClick={toggleArcadePin}
+                    disabled={busy}
+                    aria-pressed={arcadePinDisabled}
+                  >
+                    {busy
+                      ? 'Updating…'
+                      : arcadePinDisabled
+                        ? 'Re-enable PIN'
+                        : 'Disable PIN for everyone'}
+                  </button>
+                </div>
+              )}
+            </section>
             <h2>Chat administrators</h2>
             <p className="arcade-game-description">
               Up to two Arcade profiles can administer chat rooms. Invitations expire after 24 hours and work once.

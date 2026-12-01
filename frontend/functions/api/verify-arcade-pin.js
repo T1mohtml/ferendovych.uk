@@ -20,6 +20,22 @@ export async function onRequestPost({ request, env }) {
       return response({ error: 'Enter a four-digit PIN.' }, 400);
     }
 
+    if (env.ARCADE_DIRECTORY) {
+      const directory = env.ARCADE_DIRECTORY.get(
+        env.ARCADE_DIRECTORY.idFromName('arcade-directory'),
+      );
+      const bypassResponse = await directory.fetch(
+        new Request('https://directory/arcade/pin-bypass'),
+      );
+      if (!bypassResponse.ok) {
+        throw new Error('Could not read the Arcade PIN bypass setting.');
+      }
+      const bypass = await bypassResponse.json();
+      if (bypass.disabled === true) {
+        return response({ verified: true, pinDisabled: true }, 200);
+      }
+    }
+
     await env.DB.prepare(
       `CREATE TABLE IF NOT EXISTS site_settings (
         key TEXT PRIMARY KEY,

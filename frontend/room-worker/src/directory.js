@@ -241,6 +241,12 @@ export class ArcadeDirectory {
       return jsonResponse({ entries: await this.ctx.storage.get(`leaderboard:${game}`) || [] });
     }
 
+    if (request.method === 'GET' && url.pathname === '/arcade/pin-bypass') {
+      return jsonResponse({
+        disabled: (await this.ctx.storage.get('arcade-pin-disabled')) === true,
+      });
+    }
+
     if (request.method !== 'POST') return jsonResponse({ error: 'Not found.' }, 404);
 
     let body;
@@ -248,6 +254,14 @@ export class ArcadeDirectory {
       body = await request.json();
     } catch {
       return jsonResponse({ error: 'Send a valid request.' }, 400);
+    }
+
+    if (url.pathname === '/arcade/pin-bypass') {
+      if (typeof body.disabled !== 'boolean') {
+        return jsonResponse({ error: 'Choose whether the Arcade PIN should be disabled.' }, 400);
+      }
+      await this.ctx.storage.put('arcade-pin-disabled', body.disabled);
+      return jsonResponse({ disabled: body.disabled });
     }
 
     if (url.pathname === '/guest') return this.createGuest(body);

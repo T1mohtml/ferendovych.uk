@@ -44,7 +44,17 @@ function createDb(settings = {}) {
   };
 }
 
-function post(pin, db) {
+function post(pin, db, bypassDisabled = false) {
+  const env = { DB: db };
+  if (bypassDisabled) {
+    env.ARCADE_DIRECTORY = {
+      idFromName: () => 'arcade-directory',
+      get: () => ({
+        fetch: async () => Response.json({ disabled: true }),
+      }),
+    };
+  }
+
   return onRequestPost({
     request: new Request('https://example.test/api/verify-arcade-pin', {
       method: 'POST',
@@ -54,7 +64,7 @@ function post(pin, db) {
       },
       body: JSON.stringify({ pin }),
     }),
-    env: { DB: db },
+    env,
   });
 }
 
@@ -85,5 +95,14 @@ describe('Arcade demo PIN verification', () => {
 
   it('rejects malformed PIN values before recording attempts', async () => {
     expect((await post('12a4', createDb())).status).toBe(400);
+  });
+
+  it('bypasses D1 verification while the emergency PIN override is enabled', async () => {
+    const DB = { prepare: vi.fn() };
+    const response = await post('0000', DB, true);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ verified: true, pinDisabled: true });
+    expect(DB.prepare).not.toHaveBeenCalled();
   });
 });
