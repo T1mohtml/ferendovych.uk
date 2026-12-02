@@ -3,7 +3,6 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { buildPhotoPayload } from '../utils/photography';
 import {
   DEFAULT_ARCADE_CATALOG,
-  MAX_CUSTOM_ARCADE_GAMES,
   moveArcadeCatalogGame,
   normalizeArcadeCatalog,
 } from './arcade/catalog.js';
@@ -224,8 +223,6 @@ function AdminContent() {
       setArcadeCatalog(normalizeArcadeCatalog(data.catalog));
       if (data.warning) {
         setStatus(data.warning);
-      } else if (data.needsCleanup) {
-        setStatus('The imported Arcade catalog exceeds the custom-game limit. Remove extra custom games and save the catalog.');
       }
     } catch (error) {
       console.error('Failed to fetch Arcade catalog:', error);
@@ -685,10 +682,6 @@ function AdminContent() {
   };
 
   const addArcadeGame = () => {
-    if (arcadeCatalog.filter((game) => game.custom).length >= MAX_CUSTOM_ARCADE_GAMES) {
-      setStatus(`The Arcade catalog supports up to ${MAX_CUSTOM_ARCADE_GAMES} custom embedded games.`);
-      return;
-    }
     setArcadeCatalog((current) => [...current, {
       id: `custom-${crypto.randomUUID()}`,
       title: 'New external game',
@@ -1630,7 +1623,7 @@ function AdminContent() {
               </button>
             </div>
             <p style={{ color: '#aaa' }}>
-              Custom embeds require HTTPS, are sandboxed, and can be removed or disabled here. Up to {MAX_CUSTOM_ARCADE_GAMES} custom games are supported.
+              Custom embeds require HTTPS, are sandboxed, and can be removed or disabled here.
             </p>
           </div>
         )}

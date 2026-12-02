@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import {
-  MAX_CUSTOM_ARCADE_GAMES,
   moveArcadeCatalogGame,
   normalizeArcadeCatalog,
 } from './catalog.js';
@@ -12,7 +11,6 @@ export default function ArcadeCatalogManager() {
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
   const [storageWarning, setStorageWarning] = useState('');
-  const [needsCleanup, setNeedsCleanup] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -29,7 +27,6 @@ export default function ArcadeCatalogManager() {
 
         setCatalog(normalizeArcadeCatalog(result.catalog));
         setStorageWarning(result.warning || '');
-        setNeedsCleanup(result.needsCleanup === true);
       })
       .catch((requestError) => {
         if (active) {
@@ -59,13 +56,11 @@ export default function ArcadeCatalogManager() {
   const removeGame = (gameId) => {
     const updatedCatalog = catalog.filter((game) => game.id !== gameId);
     setCatalog(updatedCatalog);
-    setNeedsCleanup(updatedCatalog.filter((game) => game.custom).length > MAX_CUSTOM_ARCADE_GAMES);
     setMessage('');
   };
 
   const handleCatalogSaved = (savedCatalog) => {
     setCatalog(savedCatalog);
-    setNeedsCleanup(savedCatalog.filter((game) => game.custom).length > MAX_CUSTOM_ARCADE_GAMES);
   };
 
   const saveCatalog = async () => {
@@ -84,7 +79,6 @@ export default function ArcadeCatalogManager() {
       const savedCatalog = normalizeArcadeCatalog(result.catalog);
       setCatalog(savedCatalog);
       setStorageWarning(result.warning || '');
-      setNeedsCleanup(result.needsCleanup === true);
       setMessage('Arcade game tiles saved.');
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not save the Arcade catalog.');
@@ -109,11 +103,6 @@ export default function ArcadeCatalogManager() {
       ) : (
         <>
           {storageWarning && <p className="arcade-note" role="status">{storageWarning}</p>}
-          {needsCleanup && (
-            <p className="arcade-note" role="status">
-              The imported catalog has more custom games than the current limit. Remove extras and save.
-            </p>
-          )}
           {error && <p className="arcade-error" role="alert">{error}</p>}
           {message && <p className="arcade-note" role="status">{message}</p>}
           <ArcadeGameBuilder catalog={catalog} onCatalogSaved={handleCatalogSaved} disabled={busy} />
@@ -225,7 +214,7 @@ export default function ArcadeCatalogManager() {
             ))}
           </div>
           <p className="arcade-note">
-            Custom embeds must use HTTPS. You can have up to {MAX_CUSTOM_ARCADE_GAMES} custom games.
+            Custom embeds must use HTTPS. Remove games you no longer want.
           </p>
           <button type="button" className="arcade-button" onClick={saveCatalog} disabled={busy}>
             {busy ? 'Saving…' : 'Save game tiles'}

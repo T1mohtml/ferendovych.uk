@@ -122,7 +122,7 @@ describe('Arcade catalog API', () => {
     expect(directory.getState()).toMatchObject({ d1Migrated: true });
   });
 
-  it('preserves over-limit legacy and outage games until an admin removes extras', async () => {
+  it('migrates and saves catalogs with more than 100 custom games', async () => {
     const makeCustomGame = (id) => ({
       id,
       title: id,
@@ -135,7 +135,7 @@ describe('Arcade catalog API', () => {
     });
     const legacyCatalog = [
       ...DEFAULT_ARCADE_CATALOG,
-      ...Array.from({ length: 12 }, (_, index) => makeCustomGame(`custom-legacy-${index}`)),
+      ...Array.from({ length: 120 }, (_, index) => makeCustomGame(`custom-legacy-${index}`)),
     ];
     const pendingGame = makeCustomGame('custom-pending');
     const directory = createDirectory({
@@ -148,13 +148,11 @@ describe('Arcade catalog API', () => {
     const migrated = await migration.json();
 
     expect(migration.status).toBe(200);
-    expect(migrated.needsCleanup).toBe(true);
     expect(migrated.catalog.map((game) => game.id)).toContain('custom-pending');
-    expect(migrated.catalog.filter((game) => game.custom)).toHaveLength(13);
+    expect(migrated.catalog.filter((game) => game.custom)).toHaveLength(121);
 
-    const cleanupCatalog = migrated.catalog.filter((game) => game.id !== 'custom-legacy-0');
     const saved = await onRequestPost({
-      request: post(cleanupCatalog),
+      request: post(migrated.catalog),
       env: {
         ADMIN_PASSWORD: 'site-admin-password',
         DB: createUnavailableDb(),
@@ -163,7 +161,11 @@ describe('Arcade catalog API', () => {
     });
 
     expect(saved.status).toBe(200);
-    expect(directory.getState().catalog.filter((game) => game.custom)).toHaveLength(12);
+    expect(directory.getState().catalog.filter((game) => game.custom)).toHaveLength(121);
+    const reloaded = await onRequestGet({
+      env: { DB: createUnavailableDb(), ARCADE_DIRECTORY: directory.binding },
+    });
+    expect((await reloaded.json()).catalog.filter((game) => game.custom)).toHaveLength(121);
   });
 
   it('keeps offline tile edits and order while importing the legacy catalog', async () => {
@@ -263,7 +265,7 @@ describe('Arcade catalog API', () => {
     expect(JSON.parse(DB.settings.get('arcade_catalog'))).toEqual(catalog);
   });
 
-  it('rejects unsafe custom colors and catalogs beyond the custom-game limit', async () => {
+  it('accepts many custom games while rejecting unsafe custom colors', async () => {
     const DB = createDb();
     const customGame = {
       id: 'custom-123',
@@ -277,39 +279,28 @@ describe('Arcade catalog API', () => {
       color: 'red; background:url(javascript:alert(1))',
     };
 
-    const twelveCustomGames = [
+    const manyCustomGames = [
       ...DEFAULT_ARCADE_CATALOG,
-      ...Array.from({ length: 12 }, (_, index) => ({
+      ...Array.from({ length: 120 }, (_, index) => ({
         ...customGame,
         id: `custom-${index}`,
         color: '#60a5fa',
       })),
     ];
-    const atLimit = await onRequestPost({
-      request: post(twelveCustomGames),
+    const manyGamesResponse = await onRequestPost({
+      request: post(manyCustomGames),
       env: { ADMIN_PASSWORD: 'site-admin-password', DB },
     });
-    expect(atLimit.status).toBe(200);
+    expect(manyGamesResponse.status).toBe(200);
+    expect(JSON.parse(DB.settings.get('arcade_catalog'))).toHaveLength(
+      DEFAULT_ARCADE_CATALOG.length + 120,
+    );
 
     const invalidColor = await onRequestPost({
       request: post([...DEFAULT_ARCADE_CATALOG, customGame]),
       env: { ADMIN_PASSWORD: 'site-admin-password', DB },
     });
     expect(invalidColor.status).toBe(400);
-
-    const tooManyGames = [
-      ...DEFAULT_ARCADE_CATALOG,
-      ...Array.from({ length: 13 }, (_, index) => ({
-        ...customGame,
-        id: `custom-${index}`,
-        color: '#60a5fa',
-      })),
-    ];
-    const overLimit = await onRequestPost({
-      request: post(tooManyGames),
-      env: { ADMIN_PASSWORD: 'site-admin-password', DB },
-    });
-    expect(overLimit.status).toBe(400);
   });
 
   it('rejects unauthorized updates and unsafe embed URLs', async () => {

@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import {
-  MAX_CUSTOM_ARCADE_GAMES,
   normalizeArcadeCatalog,
   parseArcadeEmbedInput,
 } from './catalog.js';
@@ -53,14 +52,7 @@ export default function ArcadeGameBuilder({
           throw new Error(currentResult.error || 'Could not load the Arcade catalog.');
         }
         if (currentResult.degraded) setWarning(currentResult.warning);
-        if (currentResult.needsCleanup) {
-          setWarning('The imported catalog has more custom games than the current limit. Remove extras in the Arcade Control Center before adding more.');
-        }
         catalog = normalizeArcadeCatalog(currentResult.catalog);
-      }
-
-      if (catalog.filter((game) => game.custom).length >= MAX_CUSTOM_ARCADE_GAMES) {
-        throw new Error(`The Arcade catalog supports up to ${MAX_CUSTOM_ARCADE_GAMES} custom games.`);
       }
 
       const game = {

@@ -172,6 +172,18 @@ describe('ArcadeDirectory', () => {
     expect(invalid.status).toBe(400);
   });
 
+  it('accepts Arcade catalogs with more than 100 entries', async () => {
+    const directory = createDirectory();
+    const catalog = Array.from({ length: 120 }, (_, index) => ({ id: `custom-${index}` }));
+
+    const saved = await directory.fetch(post('/arcade/catalog', { catalog, d1Migrated: true }));
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toEqual({ catalog, d1Migrated: true });
+
+    const loaded = await directory.fetch(new Request('https://directory/arcade/catalog'));
+    expect(await loaded.json()).toEqual({ catalog, d1Migrated: true });
+  });
+
   it('creates one-use chat admin invites and never exceeds two administrators', async () => {
     const directory = createDirectory();
     const ownerId = crypto.randomUUID();

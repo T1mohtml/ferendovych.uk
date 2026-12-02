@@ -12,7 +12,11 @@ import { AfterHoursChatProvider } from './arcade/AfterHoursChatContext.js';
 import AfterHoursChatDock from './arcade/AfterHoursChatDock.jsx';
 import AdminCallAlert from './arcade/AdminCallAlert.jsx';
 import ArcadeRules from './arcade/ArcadeRules.jsx';
-import { DEFAULT_ARCADE_CATALOG, normalizeArcadeCatalog } from './arcade/catalog.js';
+import {
+  DEFAULT_ARCADE_CATALOG,
+  normalizeArcadeCatalog,
+  searchArcadeGames,
+} from './arcade/catalog.js';
 import ReactionTest from './arcade/ReactionTest.jsx';
 import SpeedTapGame from './arcade/SpeedTapGame.jsx';
 import CupHide from './arcade/CupHide.jsx';
@@ -29,6 +33,23 @@ const TERRITORY_SIZES = {
   large: { label: 'Large', width: 30, height: 20 },
 };
 const RUNNER_ROWS = 7;
+const ARCADE_FAVORITES_STORAGE_KEY = 'arcade-favorite-game-ids';
+
+function readArcadeFavorites() {
+  try {
+    const saved = window.localStorage.getItem(ARCADE_FAVORITES_STORAGE_KEY);
+    if (!saved) return { gameIds: [], warning: '' };
+
+    const gameIds = JSON.parse(saved);
+    if (!Array.isArray(gameIds) || gameIds.some((gameId) => typeof gameId !== 'string')) {
+      return { gameIds: [], warning: 'Saved favorites were invalid and have been ignored.' };
+    }
+
+    return { gameIds: [...new Set(gameIds)], warning: '' };
+  } catch {
+    return { gameIds: [], warning: 'Favorites could not be loaded from this browser.' };
+  }
+}
 
 function createTargetNumber() {
   return Math.floor(Math.random() * 20) + 1;
@@ -712,6 +733,9 @@ function ArcadeContent() {
   const [jumpChatCode, setJumpChatCode] = useState('');
   const [gameCatalog, setGameCatalog] = useState(DEFAULT_ARCADE_CATALOG);
   const [catalogError, setCatalogError] = useState('');
+  const [gameSearch, setGameSearch] = useState('');
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [favoriteState, setFavoriteState] = useState(readArcadeFavorites);
 
   const checkPinMode = useCallback(async (isActive = () => true, showLoading = true) => {
     if (showLoading) setCheckingPinMode(true);
@@ -752,12 +776,7 @@ function ArcadeContent() {
         if (!response.ok) throw new Error(result.error || 'Could not load the Arcade catalog.');
         if (active) {
           setGameCatalog(normalizeArcadeCatalog(result.catalog));
-          setCatalogError(
-            result.warning
-            || (result.needsCleanup
-              ? 'The imported Arcade catalog exceeds the custom-game limit and needs admin cleanup.'
-              : '')
-          );
+          setCatalogError(result.warning || '');
         }
       })
       .catch((error) => {
@@ -794,6 +813,29 @@ function ArcadeContent() {
     }
   };
 
+  const toggleFavorite = (gameId) => {
+    const nextFavorites = new Set(favoriteState.gameIds);
+    if (nextFavorites.has(gameId)) {
+      nextFavorites.delete(gameId);
+    } else {
+      nextFavorites.add(gameId);
+    }
+
+    const gameIds = [...nextFavorites];
+    let warning = '';
+    try {
+      window.localStorage.setItem(ARCADE_FAVORITES_STORAGE_KEY, JSON.stringify(gameIds));
+    } catch {
+      warning = 'Favorites could not be saved. They will be available until you leave this page.';
+    }
+    setFavoriteState({ gameIds, warning });
+  };
+
+  const enabledGames = gameCatalog.filter((game) => game.enabled);
+  const favoriteGameIds = new Set(favoriteState.gameIds);
+  const visibleGames = searchArcadeGames(enabledGames, gameSearch)
+    .filter((game) => !favoritesOnly || favoriteGameIds.has(game.id));
+  const favoriteCount = enabledGames.filter((game) => favoriteGameIds.has(game.id)).length;
   const activeCatalogGame = gameCatalog.find((game) => game.id === activeGame);
 
   return (
@@ -909,13 +951,59 @@ function ArcadeContent() {
             Pick a tiny world or a place to hang out. Games from external sites run in an embedded frame.
           </p>
           {catalogError && <p className="arcade-note" role="status">{catalogError}</p>}
+          <div className="arcade-game-discovery">
+            <label htmlFor="arcade-game-search">
+              Find a game
+              <input
+                id="arcade-game-search"
+                type="search"
+                value={gameSearch}
+                onChange={(event) => setGameSearch(event.target.value)}
+                placeholder="Search games and descriptions"
+              />
+            </label>
+            <div className="arcade-game-discovery-actions">
+              <button
+                type="button"
+                className="arcade-quiet-button"
+                aria-pressed={favoritesOnly}
+                onClick={() => setFavoritesOnly((current) => !current)}
+              >
+                {favoritesOnly ? '★ Showing favorites' : `☆ Favorites (${favoriteCount})`}
+              </button>
+              <button
+                type="button"
+                className="arcade-button"
+                disabled={visibleGames.length === 0}
+                onClick={() => {
+                  const pickedGame = visibleGames[Math.floor(Math.random() * visibleGames.length)];
+                  if (pickedGame) setActiveGame(pickedGame.id);
+                }}
+              >
+                Surprise me
+              </button>
+            </div>
+          </div>
+          {favoriteState.warning && <p className="arcade-note" role="status">{favoriteState.warning}</p>}
+          <p className="arcade-note" aria-live="polite">
+            Showing {visibleGames.length} of {enabledGames.length} games
+          </p>
           <div className="arcade-game-grid">
-            {gameCatalog.filter((game) => game.enabled).map((game) => (
+            {visibleGames.map((game) => (
               <article
                 className="arcade-game-card"
                 key={game.id}
                 style={game.color ? { '--game-accent': game.color } : undefined}
               >
+                <button
+                  type="button"
+                  className="arcade-game-favorite"
+                  aria-label={`${favoriteGameIds.has(game.id) ? 'Remove' : 'Add'} ${game.title} ${favoriteGameIds.has(game.id) ? 'from' : 'to'} favorites`}
+                  aria-pressed={favoriteGameIds.has(game.id)}
+                  onClick={() => toggleFavorite(game.id)}
+                >
+                  <span aria-hidden="true">{favoriteGameIds.has(game.id) ? '★' : '☆'}</span>
+                </button>
                 <span className="arcade-game-icon" aria-hidden="true">{game.icon}</span>
                 <h2>{game.title}</h2>
                 <p>{game.description}</p>
@@ -924,6 +1012,21 @@ function ArcadeContent() {
                 </button>
               </article>
             ))}
+            {visibleGames.length === 0 && (
+              <div className="arcade-game-empty" role="status">
+                <p>No games match those filters.</p>
+                <button
+                  type="button"
+                  className="arcade-quiet-button"
+                  onClick={() => {
+                    setGameSearch('');
+                    setFavoritesOnly(false);
+                  }}
+                >
+                  Clear search and filters
+                </button>
+              </div>
+            )}
           </div>
           </section>
           <AfterHoursChatDock onOpenFullChat={() => setActiveGame('chat')} />

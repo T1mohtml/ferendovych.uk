@@ -20,7 +20,14 @@ export const DEFAULT_ARCADE_CATALOG = [
   { id: 'chat', title: 'After-hours chat', description: 'Find a public room or make a private hangout with friends.', icon: '💬', type: 'chat', enabled: true },
 ];
 
-export const MAX_CUSTOM_ARCADE_GAMES = 12;
+export function searchArcadeGames(catalog, query) {
+  const searchTerm = typeof query === 'string' ? query.trim().toLowerCase() : '';
+  if (!searchTerm) return catalog;
+
+  return catalog.filter((game) => (
+    `${game.title || ''} ${game.description || ''}`.toLowerCase().includes(searchTerm)
+  ));
+}
 
 export function moveArcadeCatalogGame(catalog, gameId, direction) {
   const from = catalog.findIndex((game) => game.id === gameId);

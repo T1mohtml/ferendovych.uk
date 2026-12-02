@@ -266,7 +266,6 @@ export class ArcadeDirectory {
     if (url.pathname === '/arcade/catalog') {
       if (
         !Array.isArray(body.catalog)
-        || body.catalog.length > 100
         || typeof body.d1Migrated !== 'boolean'
       ) {
         return jsonResponse({ error: 'Send a valid Arcade catalog state.' }, 400);

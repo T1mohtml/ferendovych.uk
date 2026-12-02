@@ -1,8 +1,5 @@
 import { requireAdminAuth } from './_admin-auth.js';
-import {
-  DEFAULT_ARCADE_CATALOG,
-  MAX_CUSTOM_ARCADE_GAMES,
-} from '../../src/pages/arcade/catalog.js';
+import { DEFAULT_ARCADE_CATALOG } from '../../src/pages/arcade/catalog.js';
 import { getArcadeDirectory } from './_arcade-chat-profile.js';
 
 const response = (body, status = 200) => Response.json(body, {
@@ -106,11 +103,6 @@ const mergeCatalogs = (legacyCatalog, durableCatalog) => {
   return ordered;
 };
 
-const needsCustomGameCleanup = (catalog) => (
-  Array.isArray(catalog)
-  && catalog.filter((game) => game.custom).length > MAX_CUSTOM_ARCADE_GAMES
-);
-
 const migrationWarning = 'Arcade is using Durable Object storage. Existing D1 catalog data could not be imported yet and will be retried on a later load.';
 
 const isValidHttpsUrl = (value) => {
@@ -131,9 +123,8 @@ const validateCatalog = (catalog) => {
   if (
     !Array.isArray(catalog)
     || catalog.length < DEFAULT_ARCADE_CATALOG.length
-    || catalog.length > DEFAULT_ARCADE_CATALOG.length + MAX_CUSTOM_ARCADE_GAMES
   ) {
-    return { error: `The catalog must include every built-in game and no more than ${MAX_CUSTOM_ARCADE_GAMES} custom games.` };
+    return { error: 'The catalog must include every built-in game.' };
   }
 
   const defaults = new Map(DEFAULT_ARCADE_CATALOG.map((game) => [game.id, game]));
@@ -208,10 +199,7 @@ export async function onRequestGet({ env }) {
 
     const state = await readDirectoryCatalog(directory);
     if (state.d1Migrated) {
-      return response({
-        catalog: state.catalog,
-        needsCleanup: needsCustomGameCleanup(state.catalog),
-      });
+      return response({ catalog: state.catalog });
     }
 
     let legacyCatalog;
@@ -223,13 +211,12 @@ export async function onRequestGet({ env }) {
         catalog: state.catalog,
         degraded: true,
         warning: migrationWarning,
-        needsCleanup: needsCustomGameCleanup(state.catalog),
       });
     }
 
     const catalog = mergeCatalogs(legacyCatalog, state.catalog);
     await writeDirectoryCatalog(directory, catalog, true);
-    return response({ catalog, needsCleanup: needsCustomGameCleanup(catalog) });
+    return response({ catalog });
   } catch (error) {
     console.error('Could not load the Arcade catalog:', error);
     return response({ error: 'Could not load the Arcade catalog.' }, 500);
@@ -273,11 +260,9 @@ export async function onRequestPost({ request, env }) {
     }
 
     if (validateCatalog(catalog).error) {
-      await writeDirectoryCatalog(directory, catalog, d1Migrated);
       return response({
-        error: `The imported catalog exceeds the ${MAX_CUSTOM_ARCADE_GAMES}-custom-game limit. Remove extra custom games in the admin catalog and save again.`,
+        error: 'The imported catalog contains invalid entries. Review it in the admin catalog and save again.',
         catalog,
-        needsCleanup: true,
       }, 409);
     }
 
@@ -286,7 +271,6 @@ export async function onRequestPost({ request, env }) {
     return response({
       catalog,
       ...(degraded ? { degraded: true, warning: migrationWarning } : {}),
-      needsCleanup: false,
     });
   } catch (error) {
     console.error('Could not save the Arcade catalog:', error);

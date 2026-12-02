@@ -4,6 +4,7 @@ import {
   moveArcadeCatalogGame,
   normalizeArcadeCatalog,
   parseArcadeEmbedInput,
+  searchArcadeGames,
 } from './catalog.js';
 
 describe('Arcade catalog helpers', () => {
@@ -24,6 +25,18 @@ describe('Arcade catalog helpers', () => {
       source: 'https://math.geet.in.net/get/iron-snout/game.html',
       enabled: true,
     });
+  });
+
+  it('searches game titles and descriptions without case or surrounding-space sensitivity', () => {
+    const catalog = [
+      { id: 'snake', title: 'Snake', description: 'Eat the dots.' },
+      { id: 'chat', title: 'After-hours chat', description: 'Talk with friends.' },
+    ];
+
+    expect(searchArcadeGames(catalog, '  SNAKE ')).toEqual([catalog[0]]);
+    expect(searchArcadeGames(catalog, 'FRIENDS')).toEqual([catalog[1]]);
+    expect(searchArcadeGames(catalog, 'not here')).toEqual([]);
+    expect(searchArcadeGames(catalog, '  ')).toBe(catalog);
   });
 
   it('extracts an HTTPS source from pasted iframe markup', () => {
