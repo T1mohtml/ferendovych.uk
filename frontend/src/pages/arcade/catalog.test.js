@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  createSandboxedArcadeHtml,
   DEFAULT_ARCADE_CATALOG,
-  MAX_ARCADE_INLINE_HTML_BYTES,
   moveArcadeCatalogGame,
   normalizeArcadeCatalog,
-  parseArcadeHtmlInput,
   parseArcadeEmbedInput,
   searchArcadeGames,
 } from './catalog.js';
@@ -42,24 +39,6 @@ describe('Arcade catalog helpers', () => {
     expect(searchArcadeGames(catalog, '  ')).toBe(catalog);
   });
 
-  it('accepts self-contained HTML within the byte limit and adds a restrictive CSP', () => {
-    const source = '<!doctype html><html><head><title>Test</title></head><body><script>run()</script></body></html>';
-    const parsed = parseArcadeHtmlInput(`  ${source}  `);
-    const sandboxed = createSandboxedArcadeHtml(parsed);
-
-    expect(parsed).toBe(source);
-    expect(sandboxed.indexOf('Content-Security-Policy')).toBeLessThan(sandboxed.indexOf('<script>'));
-    expect(sandboxed).toContain("connect-src 'none'");
-    expect(sandboxed).toContain("frame-src 'none'");
-    expect(MAX_ARCADE_INLINE_HTML_BYTES).toBe(64 * 1024);
-  });
-
-  it('rejects empty or oversized inline HTML', () => {
-    expect(() => parseArcadeHtmlInput('  ')).toThrow('Paste a complete HTML game.');
-    expect(() => parseArcadeHtmlInput('x'.repeat(MAX_ARCADE_INLINE_HTML_BYTES + 1)))
-      .toThrow('Inline HTML must be no larger than 64 KiB.');
-  });
-
   it('extracts an HTTPS source from pasted iframe markup', () => {
     expect(parseArcadeEmbedInput('<iframe allowfullscreen src="https://games.example/play"></iframe>'))
       .toBe('https://games.example/play');
@@ -90,19 +69,5 @@ describe('Arcade catalog helpers', () => {
 
     expect(catalog[0]).toMatchObject({ id: 'custom-game', color: '#aabbcc' });
     expect(catalog).toHaveLength(DEFAULT_ARCADE_CATALOG.length + 1);
-  });
-
-  it('preserves valid custom inline HTML games when normalizing a catalog', () => {
-    const game = {
-      id: 'custom-inline',
-      title: 'Inline game',
-      description: 'A self-contained game',
-      type: 'html',
-      html: '<!doctype html><html><body>Play</body></html>',
-      enabled: true,
-      custom: true,
-    };
-
-    expect(normalizeArcadeCatalog([game])[0]).toMatchObject(game);
   });
 });

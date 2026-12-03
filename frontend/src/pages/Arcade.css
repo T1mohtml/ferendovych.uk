@@ -177,7 +177,6 @@
 }
 
 .arcade-game-builder input:not([type='color']),
-.arcade-game-builder select,
 .arcade-game-builder textarea {
   box-sizing: border-box;
   width: 100%;

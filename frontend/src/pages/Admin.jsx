@@ -3,7 +3,6 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { buildPhotoPayload } from '../utils/photography';
 import {
   DEFAULT_ARCADE_CATALOG,
-  MAX_ARCADE_INLINE_HTML_BYTES,
   moveArcadeCatalogGame,
   normalizeArcadeCatalog,
 } from './arcade/catalog.js';
@@ -1606,16 +1605,6 @@ function AdminContent() {
                     style={styles.configInput}
                   />
                 )}
-                {game.type === 'html' && (
-                  <textarea
-                    aria-label={`${game.title} inline HTML`}
-                    value={game.html}
-                    maxLength={MAX_ARCADE_INLINE_HTML_BYTES}
-                    onChange={(event) => updateArcadeGame(game.id, { html: event.target.value })}
-                    placeholder="Self-contained HTML game"
-                    style={styles.textArea}
-                  />
-                )}
               </div>
             ))}
             <div style={styles.controlRow}>
@@ -1634,7 +1623,7 @@ function AdminContent() {
               </button>
             </div>
             <p style={{ color: '#aaa' }}>
-              External embeds require HTTPS. Inline HTML games are sandboxed and cannot access the Arcade page, call network APIs, or embed frames.
+              Custom embeds require HTTPS, are sandboxed, and can be removed or disabled here.
             </p>
           </div>
         )}

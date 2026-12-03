@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { onRequestGet, onRequestPost } from './arcade-catalog.js';
-import {
-  DEFAULT_ARCADE_CATALOG,
-  MAX_ARCADE_INLINE_HTML_BYTES,
-} from '../../src/pages/arcade/catalog.js';
+import { DEFAULT_ARCADE_CATALOG } from '../../src/pages/arcade/catalog.js';
 
 function createDb(initialCatalog = null) {
   const settings = new Map(initialCatalog ? [['arcade_catalog', JSON.stringify(initialCatalog)]] : []);
@@ -304,41 +301,6 @@ describe('Arcade catalog API', () => {
       env: { ADMIN_PASSWORD: 'site-admin-password', DB },
     });
     expect(invalidColor.status).toBe(400);
-  });
-
-  it('saves self-contained HTML games and rejects oversized HTML', async () => {
-    const DB = createDb();
-    const inlineGame = {
-      id: 'custom-inline',
-      title: 'Inline game',
-      description: 'A self-contained HTML game',
-      icon: '🎮',
-      type: 'html',
-      html: '<!doctype html><html><body><button>Play</button></body></html>',
-      enabled: true,
-      custom: true,
-    };
-    const saved = await onRequestPost({
-      request: post([...DEFAULT_ARCADE_CATALOG, inlineGame]),
-      env: { ADMIN_PASSWORD: 'site-admin-password', DB },
-    });
-
-    expect(saved.status).toBe(200);
-    expect(JSON.parse(DB.settings.get('arcade_catalog')).at(-1)).toEqual(inlineGame);
-
-    const oversizedGame = {
-      ...inlineGame,
-      html: 'x'.repeat(MAX_ARCADE_INLINE_HTML_BYTES + 1),
-    };
-    const oversized = await onRequestPost({
-      request: post([...DEFAULT_ARCADE_CATALOG, oversizedGame]),
-      env: { ADMIN_PASSWORD: 'site-admin-password', DB },
-    });
-
-    expect(oversized.status).toBe(400);
-    expect(await oversized.json()).toMatchObject({
-      error: expect.stringContaining('no larger than 64 KiB'),
-    });
   });
 
   it('rejects unauthorized updates and unsafe embed URLs', async () => {

@@ -13,7 +13,6 @@ import AfterHoursChatDock from './arcade/AfterHoursChatDock.jsx';
 import AdminCallAlert from './arcade/AdminCallAlert.jsx';
 import ArcadeRules from './arcade/ArcadeRules.jsx';
 import {
-  createSandboxedArcadeHtml,
   DEFAULT_ARCADE_CATALOG,
   normalizeArcadeCatalog,
   searchArcadeGames,
@@ -627,8 +626,7 @@ function readSavedEmbeddedSize(gameId) {
 }
 
 function EmbeddedGame({ game }) {
-  const { id, title } = game;
-  const isInlineHtml = game.type === 'html';
+  const { id, title, source } = game;
   const frameRef = useRef(null);
   const [size, setSize] = useState(() => readSavedEmbeddedSize(id));
   const [resizeError, setResizeError] = useState('');
@@ -695,9 +693,7 @@ function EmbeddedGame({ game }) {
     <section className="arcade-game" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`}>{title}</h2>
       <p className="arcade-game-description">
-        {isInlineHtml
-          ? 'Self-contained HTML in a restricted sandbox. Arcade chat stays available; this game does not report scores to the leaderboard.'
-          : 'Hosted externally. Arcade chat stays available; this game does not report scores to the Arcade leaderboard.'}
+        Hosted externally. Arcade chat stays available; this game does not report scores to the Arcade leaderboard.
       </p>
       <p className="arcade-resize-hint">Drag the bottom-right corner to resize. Your size is remembered for this game on this device.</p>
       <div className="arcade-game-controls arcade-embed-size-controls" aria-label="Game size controls">
@@ -715,12 +711,10 @@ function EmbeddedGame({ game }) {
       >
         <iframe
           title={title}
-          {...(isInlineHtml
-            ? { srcDoc: createSandboxedArcadeHtml(game.html) }
-            : { src: game.source })}
+          src={source}
           allow="autoplay; fullscreen; gamepad"
           loading="eager"
-          sandbox={isInlineHtml ? 'allow-scripts' : 'allow-scripts allow-same-origin allow-pointer-lock'}
+          sandbox="allow-scripts allow-same-origin allow-pointer-lock"
         />
       </div>
     </section>
@@ -843,10 +837,9 @@ function ArcadeContent() {
     .filter((game) => !favoritesOnly || favoriteGameIds.has(game.id));
   const favoriteCount = enabledGames.filter((game) => favoriteGameIds.has(game.id)).length;
   const activeCatalogGame = gameCatalog.find((game) => game.id === activeGame);
-  const activeGameUsesFrame = ['embed', 'html'].includes(activeCatalogGame?.type);
 
   return (
-    <main className={`arcade-page ${activeGameUsesFrame ? 'arcade-page--wide-game' : ''}`}>
+    <main className={`arcade-page ${activeCatalogGame?.type === 'embed' ? 'arcade-page--wide-game' : ''}`}>
       <header className="arcade-header">
         <p className="arcade-eyebrow">AFTER HOURS · SIDE QUESTS</p>
         <h1>Pick a side quest<span>!</span></h1>
@@ -901,7 +894,7 @@ function ArcadeContent() {
             }}
           />
           <ArcadeProfilePanel />
-          <section className={`arcade-panel ${activeGameUsesFrame ? 'arcade-panel--wide-game' : ''}`}>
+          <section className={`arcade-panel ${activeCatalogGame?.type === 'embed' ? 'arcade-panel--wide-game' : ''}`}>
             <button type="button" className="arcade-back-button" onClick={() => setActiveGame('')}>
               ← All games
             </button>
@@ -927,7 +920,7 @@ function ArcadeContent() {
                 <SpaceShooter />
               </Suspense>
             )}
-            {activeGameUsesFrame && <EmbeddedGame key={activeCatalogGame.id} game={activeCatalogGame} />}
+            {activeCatalogGame?.type === 'embed' && <EmbeddedGame key={activeCatalogGame.id} game={activeCatalogGame} />}
             {activeGame === 'pulse-runner' && (
               <Suspense fallback={<p className="arcade-note">Lining up the beat…</p>}>
                 <PulseRunner />
