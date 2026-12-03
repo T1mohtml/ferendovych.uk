@@ -1,5 +1,8 @@
 import { requireAdminAuth } from './_admin-auth.js';
-import { DEFAULT_ARCADE_CATALOG } from '../../src/pages/arcade/catalog.js';
+import {
+  DEFAULT_ARCADE_CATALOG,
+  isValidArcadeHtmlDocument,
+} from '../../src/pages/arcade/catalog.js';
 import { getArcadeDirectory } from './_arcade-chat-profile.js';
 
 const response = (body, status = 200) => Response.json(body, {
@@ -164,8 +167,11 @@ const validateCatalog = (catalog) => {
     if (game.type === 'embed' && !isValidHttpsUrl(game.source)) {
       return { error: `The source URL for "${title}" must be a valid HTTPS URL.` };
     }
-    if (isCustom && (game.type !== 'embed' || game.custom !== true)) {
-      return { error: 'Custom games must be marked as embedded games.' };
+    if (game.type === 'html' && (!isCustom || !isValidArcadeHtmlDocument(game.html))) {
+      return { error: `Inline HTML for "${title}" must be valid and no larger than 64 KiB.` };
+    }
+    if (isCustom && (!['embed', 'html'].includes(game.type) || game.custom !== true)) {
+      return { error: 'Custom games must be marked as embedded or inline HTML games.' };
     }
     if (game.color !== undefined && (!isCustom || !isValidHexColor(game.color))) {
       return { error: 'Custom game colors must be six-digit hexadecimal colors.' };
@@ -179,6 +185,7 @@ const validateCatalog = (catalog) => {
       type: game.type,
       enabled: game.enabled,
       ...(game.type === 'embed' ? { source: game.source.trim() } : {}),
+      ...(game.type === 'html' ? { html: game.html.trim() } : {}),
       ...(isCustom ? { custom: true } : {}),
       ...(isCustom && game.color ? { color: game.color.toLowerCase() } : {}),
     });

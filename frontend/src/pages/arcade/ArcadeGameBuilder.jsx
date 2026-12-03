@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   normalizeArcadeCatalog,
+  parseArcadeHtmlInput,
   parseArcadeEmbedInput,
 } from './catalog.js';
 
@@ -15,6 +16,7 @@ export default function ArcadeGameBuilder({
   const [name, setName] = useState('');
   const [color, setColor] = useState(DEFAULT_GAME_COLOR);
   const [embedInput, setEmbedInput] = useState('');
+  const [sourceMode, setSourceMode] = useState('url');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -32,9 +34,11 @@ export default function ArcadeGameBuilder({
       return;
     }
 
-    let source;
+    let gameSource;
     try {
-      source = parseArcadeEmbedInput(embedInput);
+      gameSource = sourceMode === 'html'
+        ? { type: 'html', html: parseArcadeHtmlInput(embedInput) }
+        : { type: 'embed', source: parseArcadeEmbedInput(embedInput) };
     } catch (parseError) {
       setError(parseError.message);
       return;
@@ -60,8 +64,7 @@ export default function ArcadeGameBuilder({
         title,
         description: `Play ${title} in an embedded game window.`,
         icon: '🎮',
-        type: 'embed',
-        source,
+        ...gameSource,
         enabled: true,
         custom: true,
         color,
@@ -79,6 +82,7 @@ export default function ArcadeGameBuilder({
       setName('');
       setColor(DEFAULT_GAME_COLOR);
       setEmbedInput('');
+      setSourceMode('url');
       setMessage(`${title} was added to the Arcade game list.`);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not add the game.');
@@ -90,7 +94,10 @@ export default function ArcadeGameBuilder({
   return (
     <section className="arcade-game-builder" aria-label="Custom game builder">
       <h3>Game builder</h3>
-      <p>Enter a name and tile color, then paste an iframe or an HTTPS game URL. The iframe is sandboxed and only its source URL is used.</p>
+      <p>
+        Enter a name and tile color, then use an HTTPS game URL or paste a self-contained HTML game.
+        Inline games cannot access the Arcade page, call network APIs, or embed another frame.
+      </p>
       <form onSubmit={addGame}>
         <label htmlFor="arcade-game-builder-name">Game name</label>
         <input
@@ -107,12 +114,25 @@ export default function ArcadeGameBuilder({
           value={color}
           onChange={(event) => setColor(event.target.value)}
         />
-        <label htmlFor="arcade-game-builder-source">Iframe code or game URL</label>
+        <label htmlFor="arcade-game-builder-mode">Game source type</label>
+        <select
+          id="arcade-game-builder-mode"
+          value={sourceMode}
+          onChange={(event) => setSourceMode(event.target.value)}
+        >
+          <option value="url">HTTPS URL or iframe code</option>
+          <option value="html">Paste complete HTML</option>
+        </select>
+        <label htmlFor="arcade-game-builder-source">
+          {sourceMode === 'html' ? 'Complete HTML document' : 'Iframe code or game URL'}
+        </label>
         <textarea
           id="arcade-game-builder-source"
           value={embedInput}
           onChange={(event) => setEmbedInput(event.target.value)}
-          placeholder={'<iframe src="https://games.example/game"></iframe>'}
+          placeholder={sourceMode === 'html'
+            ? '<!doctype html><html><head><title>My game</title></head><body>...</body></html>'
+            : '<iframe src="https://games.example/game"></iframe>'}
           rows={4}
           required
         />

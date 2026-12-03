@@ -20,6 +20,55 @@ export const DEFAULT_ARCADE_CATALOG = [
   { id: 'chat', title: 'After-hours chat', description: 'Find a public room or make a private hangout with friends.', icon: '💬', type: 'chat', enabled: true },
 ];
 
+export const MAX_ARCADE_INLINE_HTML_BYTES = 64 * 1024;
+
+const ARCADE_INLINE_HTML_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  'img-src data: blob:',
+  'media-src data: blob:',
+  'font-src data:',
+  "connect-src 'none'",
+  "frame-src 'none'",
+  "child-src 'none'",
+  "worker-src 'none'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "navigate-to 'none'",
+].join('; ');
+
+export function parseArcadeHtmlInput(value) {
+  const html = typeof value === 'string' ? value.trim() : '';
+  if (!html) throw new Error('Paste a complete HTML game.');
+  if (
+    html.length > MAX_ARCADE_INLINE_HTML_BYTES
+    || new TextEncoder().encode(html).byteLength > MAX_ARCADE_INLINE_HTML_BYTES
+  ) {
+    throw new Error('Inline HTML must be no larger than 64 KiB.');
+  }
+  return html;
+}
+
+export function isValidArcadeHtmlDocument(value) {
+  return typeof value === 'string'
+    && value.trim().length > 0
+    && value.length <= MAX_ARCADE_INLINE_HTML_BYTES
+    && new TextEncoder().encode(value).byteLength <= MAX_ARCADE_INLINE_HTML_BYTES;
+}
+
+export function createSandboxedArcadeHtml(html) {
+  const policy = `<meta http-equiv="Content-Security-Policy" content="${ARCADE_INLINE_HTML_CSP}">`;
+  if (/<head\b[^>]*>/i.test(html)) {
+    return html.replace(/<head\b[^>]*>/i, (head) => `${head}${policy}`);
+  }
+  if (/<html\b[^>]*>/i.test(html)) {
+    return html.replace(/<html\b[^>]*>/i, (root) => `${root}<head>${policy}</head>`);
+  }
+  return `<!doctype html><html><head>${policy}</head><body>${html}</body></html>`;
+}
+
 export function searchArcadeGames(catalog, query) {
   const searchTerm = typeof query === 'string' ? query.trim().toLowerCase() : '';
   if (!searchTerm) return catalog;
@@ -97,18 +146,21 @@ export function normalizeArcadeCatalog(savedCatalog) {
       seen.add(savedGame.id);
     } else if (
       savedGame.id.startsWith('custom-')
-      && savedGame.type === 'embed'
       && typeof savedGame.title === 'string'
       && typeof savedGame.description === 'string'
-      && typeof savedGame.source === 'string'
+      && (
+        (savedGame.type === 'embed' && typeof savedGame.source === 'string')
+        || (savedGame.type === 'html' && isValidArcadeHtmlDocument(savedGame.html))
+      )
     ) {
       normalized.push({
         id: savedGame.id,
         title: savedGame.title,
         description: savedGame.description,
         icon: typeof savedGame.icon === 'string' ? savedGame.icon : '🎮',
-        type: 'embed',
-        source: savedGame.source,
+        type: savedGame.type,
+        ...(savedGame.type === 'embed' ? { source: savedGame.source } : {}),
+        ...(savedGame.type === 'html' ? { html: savedGame.html } : {}),
         enabled: savedGame.enabled === true,
         custom: true,
         ...(typeof savedGame.color === 'string' && /^#[0-9a-f]{6}$/i.test(savedGame.color)

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  MAX_ARCADE_INLINE_HTML_BYTES,
   moveArcadeCatalogGame,
   normalizeArcadeCatalog,
 } from './catalog.js';
@@ -209,12 +210,23 @@ export default function ArcadeCatalogManager() {
                       />
                     </label>
                   )}
+                  {game.type === 'html' && (
+                    <label>
+                      Inline HTML game (64 KiB maximum)
+                      <textarea
+                        value={game.html}
+                        maxLength={MAX_ARCADE_INLINE_HTML_BYTES}
+                        disabled={busy}
+                        onChange={(event) => updateGame(game.id, { html: event.target.value })}
+                      />
+                    </label>
+                  )}
                 </div>
               </details>
             ))}
           </div>
           <p className="arcade-note">
-            Custom embeds must use HTTPS. Remove games you no longer want.
+            External embeds must use HTTPS. Inline HTML games are sandboxed, limited to 64 KiB, and cannot access the Arcade page, call network APIs, or embed frames.
           </p>
           <button type="button" className="arcade-button" onClick={saveCatalog} disabled={busy}>
             {busy ? 'Saving…' : 'Save game tiles'}
