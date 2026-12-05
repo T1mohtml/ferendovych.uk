@@ -48,8 +48,18 @@ export const onRequestPost = async ({ request, env }) => {
       });
     }
 
-    const { success } = await env.DB.prepare("DELETE FROM banned_asns WHERE asn = ?")
-      .bind(normalizedAsn)
+    const asnDigits = normalizedAsn.slice(2);
+    const legacyAsnForms = [
+      normalizedAsn,
+      asnDigits,
+      `${normalizedAsn}.0`,
+      `${asnDigits}.0`,
+    ];
+    const { success } = await env.DB.prepare(
+      `DELETE FROM banned_asns
+       WHERE UPPER(TRIM(asn)) IN (?, ?, ?, ?)`
+    )
+      .bind(...legacyAsnForms)
       .run();
 
     if (!success) {

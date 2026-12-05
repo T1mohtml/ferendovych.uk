@@ -449,7 +449,9 @@ function AdminContent() {
       const data = await response.json();
       if (response.ok) {
         setStatus(data.message || `ASN ${normalizedAsn} unbanned.`);
-        setBannedAsns((prev) => prev.filter((item) => item.asn !== normalizedAsn));
+        setBannedAsns((prev) => (
+          prev.filter((item) => normalizeAsnInput(item.asn) !== normalizedAsn)
+        ));
         setTimeout(() => setStatus(''), 3000);
       } else {
         setStatus(`Error: ${data.error}`);
